@@ -1,0 +1,79 @@
+{
+  "versao": 1,
+  "data_referencia": "2026-12-04",
+  "fonte_tabela": "planilhas_ecommerce/planinhas/TABELA  MUNDIAL-IMPALA 2026.xlsx",
+  "aba": "IMPALA",
+  "cnpj": "52.668.583/0001-27",
+  "seller_ml": "1651424153",
+  "cnae": "4772-5/00",
+  "valor_pedido": 2996.28,
+  "preco_cx6": 17.22,
+  "frascos_por_caixa": 6,
+  "caixas": 174,
+  "nota": "Pedido único para o mínimo do fornecedor. Não publica anúncio, não liga Ads e não chama a API do Mercado Livre.",
+  "linhas": [
+    {
+      "sku": "IMP-MIMO-003",
+      "papel": "segura_estoque_30",
+      "cores": ["Admire", "Sutileza", "Amor Profundo"],
+      "caixas_por_cor": 6,
+      "caixas": 18,
+      "frascos": 108,
+      "kits_montaveis": 36,
+      "valor": 309.96,
+      "preco": 44.9,
+      "piso": 41.99,
+      "frete_estimado": 9.0,
+      "lucro_antes_simples": 8.69,
+      "quantidade_visivel": 30,
+      "colchao_acima_do_visivel": 6
+    },
+    {
+      "sku": "IMP-PERL-004",
+      "papel": "gira_pedido",
+      "cores": ["Sonho", "Polar", "Lua", "Dengo"],
+      "caixas_por_cor": 39,
+      "caixas": 156,
+      "frascos": 936,
+      "kits_montaveis": 234,
+      "valor": 2686.32,
+      "preco": 39.9,
+      "piso": 39.15,
+      "frete_estimado": 11.0,
+      "lucro_antes_simples": 6.49,
+      "quantidade_visivel": 30
+    }
+  ],
+  "gates_ruptura": {
+    "origem": "integracoes/empresa/ponto_ruptura_segundo_cnpj.py",
+    "avaliacoes": 20,
+    "nota": 4.8,
+    "estoque": 30,
+    "skus_estoque": ["IMP-MIMO-003", "IMP-PERL-004"],
+    "acos_max": 0.2,
+    "claims": "< 2"
+  },
+  "nao_compra": [
+    "Ju Paes",
+    "POV",
+    "Top Coat Pro Finish",
+    "Bailarina",
+    "kit 10",
+    "kit 15",
+    "kit 30",
+    "aba Mundial"
+  ],
+  "ads": {
+    "gasto_ate_gate": 0,
+    "gate": "20 avaliacoes e nota 4.8",
+    "teto_dia_depois": 10,
+    "acos_desliga": 0.2
+  },
+  "pendencias": {
+    "frete_cotado": null,
+    "aliquota_simples": null,
+    "prazo_pagamento": null,
+    "sold_quantity_ao_vivo": null,
+    "nota": "Sem número inventado. O frete dos kits continua a estimativa já gravada (R$ 9,00 no Mimo e R$ 11,00 no Perolado), não uma cotação."
+  }
+}
