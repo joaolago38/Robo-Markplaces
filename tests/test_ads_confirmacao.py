@@ -32,6 +32,15 @@ def _patches_contrato():
 
 @patch("agentes.ml.agente_ads_gatilho.datetime", _RelogioJunho)
 class TestAdsConfirmacao(unittest.TestCase):
+    def setUp(self):
+        # Fora de out–dez a decisão com 25 avaliações é "ligar".
+        # Em outubro–dezembro o mesmo caso vira "escalar" e estes testes mudam de sentido.
+        self._dt = patch("agentes.ml.agente_ads_gatilho.datetime")
+        mock_dt = self._dt.start()
+        mock_dt.now.return_value = datetime(2026, 3, 15)
+
+    def tearDown(self):
+        self._dt.stop()
 
     @patch("agentes.ml.agente_ads_gatilho.probe_escrita_product_ads", return_value={"ok": True, "codigo": "ok"})
     @patch("agentes.ml.agente_ads_gatilho.perguntar_gestor_e_aguardar", return_value=True)

@@ -50,6 +50,17 @@ from tests.http_fixtures import make_http_response
 
 
 @pytest.fixture(autouse=True)
+def _oauth_pode_gravar_secret_nos_testes():
+    """CI define GITHUB_ACTIONS=true. Sem PAT de secrets:write, o token_manager
+    preserva o refresh e não chama o OAuth. A suíte testa a rotação de propósito;
+    o caso sem gravação cobre isso com patch próprio."""
+    import core.token_manager as tm
+
+    with patch.object(tm, "github_pode_gravar_secrets", return_value=True):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_telegram_gate():
     """Evita vazamento de circuit breaker entre testes paralelos (xdist)."""
     from core import telegram_gate as tg
