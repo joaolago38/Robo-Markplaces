@@ -38,6 +38,8 @@
     "gap_pct_min": 3,
     "estoque_ml_min": 30,
     "estoque_validacao": 10,
+    "estoque_validacao_papel": "nao_e_meta_da_ruptura",
+    "meta_estoque_no_ar": 30,
     "estoque_ideal": 60,
     "reviews_ads": 20,
     "nota_ads": 4.8,
@@ -48,13 +50,13 @@
     {
       "id": 0,
       "nome": "abrir_frente",
-      "fazer": "Publicar MIMO R$44,90 com titulo Kit 3 Esmaltes Impala Mimo + Carmed Manicure; estoque 10 (validacao) depois 30",
+      "fazer": "Publicar MIMO R$44,90 e PERL R$39,90 no mesmo dia, estoque visível 30 em cada. Mimo sem empurrão de volume. O depósito repõe o Perolado. Título Kit 3 Esmaltes Impala Mimo + Carmed Manicure.",
       "agentes": ["radar_diferencial", "monitor_concorrentes", "contrato_impulso", "ads_gatilho"]
     },
     {
       "id": 1,
       "nome": "no_ar",
-      "fazer": "PERL no ar no mesmo ciclo (R$39,90 congelado). Ads off. Chat/perguntas em dia.",
+      "fazer": "MIMO e PERL sobem no mesmo dia, estoque visível 30. Reposição do Perolado pelo depósito. Mimo sem empurrão de volume. PERL R$39,90 congelado. Ads off. Chat/perguntas em dia.",
       "agentes": ["golpe_guerra", "monitor_concorrentes", "resumo_conta_ml"]
     },
     {

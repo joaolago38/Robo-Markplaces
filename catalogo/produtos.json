@@ -29,6 +29,11 @@
     },
     "preco": 39.9,
     "estoque_total": 0,
+    "pedido_minimo": {
+      "referencia": "catalogo/pedido_minimo_impala_3000.json",
+      "quantidade_comprada": 234,
+      "quantidade_visivel": 30
+    },
     "peso_gramas": 380,
     "caixa_caixasnet": "S20-16x11x10",
     "titulo_sugerido_ml": "Kit 4 Esmaltes Impala Perolado Tendência Tons da Moda Manicure",
@@ -986,6 +991,11 @@
     },
     "preco": 44.9,
     "estoque_total": 0,
+    "pedido_minimo": {
+      "referencia": "catalogo/pedido_minimo_impala_3000.json",
+      "quantidade_comprada": 36,
+      "quantidade_visivel": 30
+    },
     "peso_gramas": 280,
     "caixa_caixasnet": "S20-16x11x10",
     "invest_validacao_reais": 281.3,
