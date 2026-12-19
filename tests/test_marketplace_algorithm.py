@@ -75,6 +75,41 @@ class MarketplaceAlgorithmTests(unittest.TestCase):
         variacoes = out.get("variacoes_relevantes", [])
         self.assertTrue(any(v["metrica"] == "pendencias" and abs(v["variacao_pct"]) >= 5 for v in variacoes))
 
+    def test_ml_listagem_403_nao_fica_score_100(self):
+        out = avaliar_marketplace(
+            "mercadolivre",
+            {
+                "configurado": True,
+                "api_ok": True,
+                "pendencias": 0,
+                "claims_rate": 0.0,
+                "claims_conhecido": True,
+                "catalogo_ok": False,
+                "catalogo_motivo": "search_http_403",
+                "dias_sem_acesso": 0,
+            },
+        )
+        self.assertLess(out["score"], 80)
+        self.assertEqual(out["status"], "atencao")
+        self.assertTrue(any("listar os anúncios" in p for p in out["penalidades"]))
+
+    def test_magalu_chat_falho_nao_fica_saudavel(self):
+        out = avaliar_marketplace(
+            "magalu",
+            {
+                "configurado": True,
+                "api_ok": True,
+                "chat_ok": False,
+                "pendencias": 0,
+                "claims_rate": None,
+                "claims_conhecido": False,
+                "conta_id": "seller-1",
+                "dias_sem_acesso": 0,
+            },
+        )
+        self.assertLess(out["score"], 80)
+        self.assertEqual(out["status"], "atencao")
+
     def test_segunda_avaliacao_com_claims_none_nao_quebra(self):
         metrics = {
             "configurado": True,

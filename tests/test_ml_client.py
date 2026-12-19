@@ -76,6 +76,8 @@ class TestMlClient(unittest.TestCase):
     def test_ML08_buscar_reputacao_excecao(self, *_patches):
         self.assertEqual(ml_client.buscar_reputacao_vendedor(), {})
 
+    @patch.object(ml_client, "listar_meus_anuncios", return_value=[])
+    @patch.object(ml_client, "ultima_listagem_anuncios", return_value={"ok": False, "motivo": "search_http_403"})
     @patch.object(ml_client, "dias_sem_acesso", return_value=0)
     @patch.object(ml_client, "registrar_acesso")
     @patch.object(ml_client, "_listar_perguntas_nao_respondidas_detalhado", return_value=([], True))
@@ -85,6 +87,9 @@ class TestMlClient(unittest.TestCase):
         saude = ml_client.obter_saude_conta()
         self.assertIn("configurado", saude)
         self.assertTrue(saude["configurado"])
+        self.assertFalse(saude["catalogo_ok"])
+        self.assertEqual(saude["catalogo_motivo"], "search_http_403")
+        self.assertFalse(saude["claims_conhecido"])
 
     @patch.object(ml_client, "_request_ml")
     @patch.object(ml_client, "_enabled", return_value=True)

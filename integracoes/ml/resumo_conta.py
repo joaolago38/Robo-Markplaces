@@ -245,6 +245,8 @@ def coletar_resumo_conta(*, max_anuncios_performance: int = 80) -> dict[str, Any
             "anuncios_ativos_conta": ativos_conta,
             "anuncios_pausados_conta": pausados_conta,
             "anuncios_total": len(anuncios),
+            "listagem_ok": bool(ml_client.ultima_listagem_anuncios().get("ok")),
+            "listagem_motivo": str(ml_client.ultima_listagem_anuncios().get("motivo") or ""),
             "anuncios_premium": int(prateleiras.get("premium") or 0),
             "anuncios_classico": int(prateleiras.get("classico") or 0),
             "anuncios_ignorados_fora_foco": ignorados_fora_foco,
@@ -352,10 +354,14 @@ def emitir_metricas_saude_conta(resumo: dict[str, Any]) -> None:
     gauge("ml.saude.precos_pendencias", float(resumo.get("precos_pendencias_total") or 0))
     ativos_conta = int(resumo.get("anuncios_ativos_conta") or 0)
     pausados_conta = int(resumo.get("anuncios_pausados_conta") or 0)
-    gauge(
-        "ml.saude.dados_api_ok",
-        1.0 if (ativos_conta + pausados_conta) > 0 else 0.0,
-    )
+    listagem_ok = resumo.get("listagem_ok")
+    if listagem_ok is False:
+        dados_api_ok = 0.0
+    elif listagem_ok is True:
+        dados_api_ok = 1.0
+    else:
+        dados_api_ok = 1.0 if (ativos_conta + pausados_conta) > 0 else 0.0
+    gauge("ml.saude.dados_api_ok", dados_api_ok)
     gauge("ml.saude.todos_pausados", 1.0 if (
         int(resumo.get("anuncios_pausados") or 0) > 0
         and int(resumo.get("anuncios_ativos") or 0) == 0

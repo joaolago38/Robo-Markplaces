@@ -13,8 +13,10 @@ import core.token_manager as tm
 from integracoes.ml import ml_client
 
 
-def _mock_resp(body):
+def _mock_resp(body, status=200):
     r = MagicMock()
+    r.status_code = status
+    r.text = ""
     r.raise_for_status = MagicMock()
     r.json.return_value = body
     return r
@@ -232,6 +234,48 @@ class TestListarMeusAnuncios(unittest.TestCase):
     @patch.object(ml_client, "_enabled", return_value=False)
     def test_listar_meus_anuncios_sem_credenciais(self, *_):
         self.assertEqual(ml_client.listar_meus_anuncios(), [])
+
+    @patch.object(ml_client, "get_token_ml", return_value="tok")
+    @patch.object(ml_client, "_enabled", return_value=True)
+    def test_listar_meus_anuncios_403_fallback_pedidos(self, _en, _gt):
+        forbidden = _mock_resp({}, status=403)
+        me = _mock_resp({"id": "111"})
+        items = _mock_resp(
+            [{"code": 200, "body": {"id": "MLB9", "title": "Kit", "price": 10, "status": "active"}}]
+        )
+
+        def _lado(method, url, **kwargs):
+            if url.endswith("/users/me"):
+                return me
+            if "/items/search" in url:
+                return forbidden
+            if url.endswith("/orders/search"):
+                return _mock_resp(
+                    {
+                        "results": [
+                            {
+                                "id": "1",
+                                "status": "paid",
+                                "total_amount": 10,
+                                "date_created": "2026-12-01T00:00:00.000-03:00",
+                                "order_items": [{"item": {"id": "MLB9"}, "quantity": 1, "unit_price": 10}],
+                            }
+                        ],
+                        "paging": {"total": 1},
+                    }
+                )
+            if url.endswith("/items"):
+                return items
+            return forbidden
+
+        with patch.object(ml_client, "request", side_effect=_lado), patch.object(
+            ml_client, "ML_IGNORAR_ANUNCIOS_FORA_FOCO", False
+        ):
+            out = ml_client.listar_meus_anuncios(aplicar_foco=False)
+        self.assertEqual([a["item_id"] for a in out], ["MLB9"])
+        meta = ml_client.ultima_listagem_anuncios()
+        self.assertFalse(meta["ok"])
+        self.assertEqual(meta["motivo"], "search_http_403")
 
 
 if __name__ == "__main__":

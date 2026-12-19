@@ -30,7 +30,23 @@ def _conta_id_env(marketplace: str) -> str:
     if mp == "shopee":
         return str(getattr(cfg, "SHOPEE_SHOP_ID", "") or "").strip()
     if mp == "magalu":
-        return str(getattr(cfg, "MAGALU_SELLER_ID", "") or "").strip()
+        env = str(getattr(cfg, "MAGALU_SELLER_ID", "") or "").strip()
+        if env:
+            return env
+        try:
+            from core.empresa.catalogo import listar_empresas
+            from core.empresa.overrides import aplicar_overrides_env
+
+            ids: list[str] = []
+            for emp in listar_empresas(apenas_ativas=True):
+                sid = _conta_id_empresa(aplicar_overrides_env(emp), "magalu")
+                if sid and sid not in ids:
+                    ids.append(sid)
+            if len(ids) == 1:
+                return ids[0]
+        except Exception:
+            return ""
+        return ""
     if mp == "amazon":
         return str(getattr(cfg, "AMAZON_SELLER_ID", "") or "").strip()
     return ""
