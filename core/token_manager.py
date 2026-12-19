@@ -76,6 +76,7 @@ _shopee_refresh_efetivo = {"valor": None}
 
 _token_cache_magalu = {"access_token": None, "expires_at": 0}
 _magalu_refresh_efetivo = {"valor": None}
+_ultimo_erro_magalu = {"motivo": "", "campo": "", "status": 0, "corpo": ""}
 
 
 def _payload_jwt(tok: str) -> dict:
@@ -699,27 +700,54 @@ def _magalu_canal_operando() -> bool:
     return _canal_marketplace_operando("magalu")
 
 
+def _registrar_erro_magalu(motivo: str, campo: str = "", status: int = 0, corpo: str = "") -> None:
+    _ultimo_erro_magalu["motivo"] = (motivo or "").strip()
+    _ultimo_erro_magalu["campo"] = (campo or "").strip()
+    _ultimo_erro_magalu["status"] = int(status or 0)
+    _ultimo_erro_magalu["corpo"] = (corpo or "")[:500]
+    if _ultimo_erro_magalu["motivo"]:
+        _registrar_erro_token("magalu", _ultimo_erro_magalu["motivo"])
+
+
+def ultimo_erro_magalu() -> dict:
+    return dict(_ultimo_erro_magalu)
+
+
 def _renovar_token_magalu():
+    _ultimo_erro_magalu.update({"motivo": "", "campo": "", "status": 0, "corpo": ""})
     if _refresh_magalu_em_cooldown():
         motivo = (
             "Magalu refresh em cooldown após invalid_grant — "
             "rode pegar_token_magalu.py e atualize MAGALU_* / MAGALU_CHANNEL_ID."
         )
         logger.warning(motivo)
-        _registrar_erro_token("magalu", motivo)
+        _registrar_erro_magalu(motivo, campo="MAGALU_REFRESH_TOKEN")
         return None
 
     if _pular_rotacao_oauth_sem_secret():
-        logger.error(
+        motivo = (
             "Não renovou Magalu: GH_TOKEN não grava Secret — refresh preservado. "
             "Corrija secrets.GH_TOKEN (PAT secrets:write)."
         )
+        logger.error(motivo)
         incrementar("token.sync_github_falha", tags=["prefix:MAGALU", "motivo:gh_token_invalido"])
+        _registrar_erro_magalu(motivo, campo="GH_TOKEN")
         return cfg.MAGALU_ACCESS_TOKEN or _token_cache_magalu.get("access_token") or None
 
     rt = _magalu_refresh_disponivel()
-    if not all([cfg.MAGALU_CLIENT_ID, cfg.MAGALU_CLIENT_SECRET, rt]):
-        _erro_token_mp("Credenciais Magalu ausentes para renovação (client_id/secret ou refresh_token).")
+    faltando = [
+        nome
+        for nome, valor in (
+            ("MAGALU_CLIENT_ID", cfg.MAGALU_CLIENT_ID),
+            ("MAGALU_CLIENT_SECRET", cfg.MAGALU_CLIENT_SECRET),
+            ("MAGALU_REFRESH_TOKEN", rt),
+        )
+        if not str(valor or "").strip()
+    ]
+    if faltando:
+        motivo = "Credenciais Magalu ausentes para renovação: " + ", ".join(faltando)
+        _erro_token_mp(motivo)
+        _registrar_erro_magalu(motivo, campo=", ".join(faltando))
         return None
 
     body = urllib.parse.urlencode(
@@ -740,12 +768,23 @@ def _renovar_token_magalu():
             timeout=25,
         )
         if r.status_code >= 400:
+            corpo = (r.text or "")[:500]
+            motivo = f"Erro ao renovar token Magazine Luiza: HTTP {r.status_code} — {corpo}"
             _erro_token_mp(
                 "Erro ao renovar token Magazine Luiza: HTTP %s — %s",
                 r.status_code,
-                (r.text or "")[:500],
+                corpo,
             )
             _marcar_refresh_magalu_invalido(r.status_code, r.text or "")
+            from core.diagnostico_renovacao import classificar_falha_magalu
+
+            classe = classificar_falha_magalu(r.status_code, corpo, motivo)
+            _registrar_erro_magalu(
+                classe.get("motivo") or motivo,
+                campo=str(classe.get("campo") or ""),
+                status=r.status_code,
+                corpo=corpo,
+            )
             return None
         tokens = r.json()
 
@@ -754,7 +793,9 @@ def _renovar_token_magalu():
         novo_refresh = tokens.get("refresh_token")
 
         if not access_token:
-            _erro_token_mp("Magalu refresh sem access_token na resposta.")
+            motivo = "Magalu refresh sem access_token na resposta."
+            _erro_token_mp(motivo)
+            _registrar_erro_magalu(motivo, campo="MAGALU_REFRESH_TOKEN")
             return None
 
         tenant_antes = tenant_jwt_magalu(cfg.MAGALU_ACCESS_TOKEN) or str(
@@ -800,11 +841,14 @@ def _renovar_token_magalu():
 
         logger.info("Token Magazine Luiza renovado com sucesso")
         incrementar("token.renovado", tags=["provider:magalu"])
+        _ultimo_erro_magalu.update({"motivo": "", "campo": "", "status": 0, "corpo": ""})
         return access_token
 
     except Exception as e:
         incrementar("token.falha", tags=["provider:magalu"])
+        motivo = f"Erro ao renovar token Magazine Luiza (rede/parse): {e}"
         _erro_token_mp("Erro ao renovar token Magazine Luiza (rede/parse): %s", e)
+        _registrar_erro_magalu(motivo, campo="rede")
         return None
 
 
@@ -1325,7 +1369,14 @@ def renovar_todos_tokens() -> dict[str, dict]:
         if token:
             return {"ok": True}
         motivo = ultimo_erro_token(nome) or "falha na renovação (sem detalhe do provedor)"
-        return {"ok": False, "motivo": motivo}
+        payload = {"ok": False, "motivo": motivo}
+        if nome == "magalu":
+            erro_mg = ultimo_erro_magalu()
+            if erro_mg.get("motivo"):
+                payload["motivo"] = erro_mg["motivo"]
+            if erro_mg.get("campo"):
+                payload["campo"] = erro_mg["campo"]
+        return payload
 
     return {
         "mercadolivre": _payload("mercadolivre", ml),
