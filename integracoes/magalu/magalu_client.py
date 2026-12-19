@@ -38,6 +38,10 @@ _PERGUNTAS_SEM_ESCOPO = {"valor": False, "avisou": False}
 _PERGUNTAS_ESCOPO_PATH = _CFG_ROOT / "logs" / "magalu_perguntas_sem_escopo.json"
 _COOLDOWN_PERGUNTAS_ESCOPO_SEG = 12 * 3600
 ESCOPO_PERGUNTAS_READ = "services:questions-seller:read"
+# GET /v0/questions recusa "pending" com HTTP 422. Pergunta ainda sem
+# resposta é WAITING_RESPONSE; resposta reprovada na moderação é
+# RESPONSE_REJECTED e também precisa de nova resposta do vendedor.
+_STATUS_PERGUNTAS_ABERTAS = ("WAITING_RESPONSE", "RESPONSE_REJECTED")
 # Endpoints com escopo "services:*" (Perguntas & Respostas, Tickets,
 # Conversations) vivem em um host separado dos endpoints "open:*"
 # (Produtos, Pedidos). Confirmado manualmente em 01/07/2026: GET
@@ -330,6 +334,64 @@ def probe_conexao() -> dict:
         return {"ok": False, "status": 0, "msg": str(exc)}
 
 
+def _normalizar_pergunta_magalu(item: dict) -> dict:
+    """Deixa texto e SKU no formato que o agente já lê.
+
+    A API devolve `question` como objeto (`message`, `sku`), não como texto.
+    """
+    pergunta = item.get("question")
+    texto = ""
+    sku = ""
+    if isinstance(pergunta, dict):
+        texto = str(pergunta.get("message") or pergunta.get("text") or "").strip()
+        sku = str(pergunta.get("sku") or "").strip()
+    elif isinstance(pergunta, str):
+        texto = pergunta.strip()
+    if not texto:
+        texto = str(item.get("text") or item.get("question_message") or "").strip()
+    subject = item.get("subject") if isinstance(item.get("subject"), dict) else {}
+    extra = subject.get("extra") if isinstance(subject.get("extra"), dict) else {}
+    sku = sku or str(item.get("sku") or item.get("product_sku") or extra.get("sku") or "").strip()
+    out = dict(item)
+    if texto:
+        out["question"] = texto
+        out["text"] = texto
+    if sku and not out.get("sku"):
+        out["sku"] = sku
+    return out
+
+
+def _listar_perguntas_por_status(status: str, limit: int, max_paginas: int) -> tuple[list[dict], bool]:
+    out: list[dict] = []
+    offset = 0
+    for _pagina in range(max(1, max_paginas)):
+        r = _request_magalu(
+            "GET",
+            f"{BASE_SERVICES}/v0/questions",
+            params={"status": status, "limit": limit, "offset": offset},
+            timeout=20,
+        )
+        if status_http(r) != 200:
+            if status_http(r) == 403:
+                _lembrar_perguntas_sem_escopo()
+                logger.warning(
+                    "Magalu listar_perguntas_nao_respondidas HTTP 403 — "
+                    "falta escopo services:questions-seller:read (próximos ciclos em cooldown)."
+                )
+            else:
+                log_http_erro_listagem(logger, "Magalu listar_perguntas_nao_respondidas", r)
+            return out, False
+        body = r.json()
+        pagina = body.get("data", body.get("items", []))
+        if not isinstance(pagina, list):
+            pagina = []
+        out.extend(item for item in pagina if isinstance(item, dict))
+        if len(pagina) < limit:
+            break
+        offset += limit
+    return out, True
+
+
 def _listar_perguntas_nao_respondidas_detalhado(limit: int = 20, max_paginas: int = 5) -> tuple[list[dict], bool]:
     """Retorna (perguntas, sucesso_chamada), percorrendo páginas via offset."""
     if not _enabled():
@@ -338,34 +400,21 @@ def _listar_perguntas_nao_respondidas_detalhado(limit: int = 20, max_paginas: in
     if not _pode_listar_perguntas():
         return [], False
     out: list[dict] = []
-    offset = 0
+    vistos: set[str] = set()
+    ok = True
     try:
-        for _pagina in range(max(1, max_paginas)):
-            r = _request_magalu(
-                "GET",
-                f"{BASE_SERVICES}/v0/questions",
-                params={"status": "pending", "limit": limit, "offset": offset},
-                timeout=20,
-            )
-            if status_http(r) != 200:
-                if status_http(r) == 403:
-                    _lembrar_perguntas_sem_escopo()
-                    logger.warning(
-                        "Magalu listar_perguntas_nao_respondidas HTTP 403 — "
-                        "falta escopo services:questions-seller:read (próximos ciclos em cooldown)."
-                    )
-                    return out, False
-                log_http_erro_listagem(logger, "Magalu listar_perguntas_nao_respondidas", r)
+        for status in _STATUS_PERGUNTAS_ABERTAS:
+            pagina, pagina_ok = _listar_perguntas_por_status(status, limit, max_paginas)
+            if not pagina_ok:
                 return out, False
-            body = r.json()
-            pagina = body.get("data", body.get("items", []))
-            if not isinstance(pagina, list):
-                pagina = []
-            out.extend(pagina)
-            if len(pagina) < limit:
-                break
-            offset += limit
-        return out, True
+            for item in pagina:
+                chave = str(item.get("id") or item.get("question_id") or "")
+                if chave and chave in vistos:
+                    continue
+                if chave:
+                    vistos.add(chave)
+                out.append(_normalizar_pergunta_magalu(item))
+        return out, ok
     except Exception as exc:
         incrementar("dados.degradado", tags=["contexto:Magalu_listar_perguntas_nao_respondidas", "motivo:excecao"])
         logger.error("Magalu listar_perguntas_nao_respondidas erro: %s", exc)
