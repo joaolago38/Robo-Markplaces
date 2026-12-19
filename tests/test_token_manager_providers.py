@@ -31,6 +31,7 @@ class TestTokenManagerProviders(unittest.TestCase):
         tm._ml_refresh_efetivo["valor"] = None
         tm._magalu_refresh_efetivo["valor"] = None
         tm._shopee_refresh_efetivo["valor"] = None
+        tm._ultimo_erro_token.clear()
         self._cd_magalu = patch.object(tm, "_refresh_magalu_em_cooldown", return_value=False)
         self._cd_magalu.start()
 
@@ -368,8 +369,29 @@ class TestTokenManagerProviders(unittest.TestCase):
         mock_amz.assert_not_called()
         self.assertTrue(out["mercadolivre"]["ok"])
         self.assertFalse(out["shopee"]["ok"])
+        self.assertEqual(out["shopee"]["motivo"], "canal fora de operação")
         self.assertTrue(out["magalu"]["ok"])
         self.assertFalse(out["amazon"]["ok"])
+        self.assertEqual(out["amazon"]["motivo"], "canal fora de operação")
+
+    @patch.object(tm, "_canal_marketplace_operando", return_value=True)
+    @patch.object(tm, "_renovar_token_ml", return_value="ml")
+    @patch.object(tm, "_renovar_token_shopee", return_value="sp")
+    @patch.object(tm, "_renovar_token_magalu", return_value=None)
+    @patch.object(tm, "_renovar_token_amazon", return_value="amz")
+    def test_renovar_todos_tokens_devolve_motivo_magalu(self, *_):
+        def _falha_magalu():
+            tm._registrar_erro_token(
+                "magalu",
+                "Erro ao renovar token Magazine Luiza: HTTP 400 — invalid_grant",
+            )
+            return None
+
+        with patch.object(tm, "_renovar_token_magalu", side_effect=_falha_magalu):
+            out = tm.renovar_todos_tokens()
+        self.assertFalse(out["magalu"]["ok"])
+        self.assertIn("invalid_grant", out["magalu"]["motivo"])
+        self.assertTrue(out["mercadolivre"]["ok"])
 
     @patch.object(tm, "_renovar_token_bling", return_value=None)
     @patch.multiple(cfg, BLING_CLIENT_ID="c", BLING_CLIENT_SECRET="s", BLING_REFRESH_TOKEN="r")

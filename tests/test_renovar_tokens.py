@@ -207,7 +207,34 @@ class TestMain(unittest.TestCase):
                 with patch("sys.stdout", saida):
                     resultado = m.main()
         self.assertEqual(resultado, 1)
-        self.assertIn("falhou na renovação — ver erro acima", saida.getvalue())
+        saida_txt = saida.getvalue()
+        self.assertIn("mercadolivre: falhou", saida_txt)
+        self.assertIn("Quebrou: mercadolivre", saida_txt)
+        self.assertNotIn("ver erro acima", saida_txt)
+
+    def test_RT13_log_diz_qual_marketplace_quebrou(self):
+        env = {
+            **self._env_vazio(),
+            "ML_CLIENT_ID": "cid", "ML_CLIENT_SECRET": "csec", "ML_REFRESH_TOKEN": "ref",
+            "MAGALU_CLIENT_ID": "mcid", "MAGALU_CLIENT_SECRET": "msec", "MAGALU_REFRESH_TOKEN": "mref",
+        }
+        with patch.dict(os.environ, env):
+            m = _reload({})
+            mock_result = {
+                "mercadolivre": {"ok": True},
+                "shopee": {"ok": False},
+                "magalu": {"ok": False, "motivo": "Erro ao renovar token Magazine Luiza: HTTP 400 — invalid_grant"},
+                "amazon": {"ok": False},
+            }
+            saida = StringIO()
+            with patch("core.token_manager.renovar_todos_tokens", return_value=mock_result):
+                with patch("sys.stdout", saida):
+                    resultado = m.main()
+        saida_txt = saida.getvalue()
+        self.assertEqual(resultado, 1)
+        self.assertIn("magalu: falhou — Erro ao renovar token Magazine Luiza: HTTP 400 — invalid_grant", saida_txt)
+        self.assertIn("Quebrou: magalu", saida_txt)
+        self.assertIn("mercadolivre: ok", saida_txt)
 
     def test_RT13_imprime_diagnostico_e_campo_errado(self):
         env = {
