@@ -87,8 +87,13 @@ def _sanitizar_motivo(motivo: str) -> str:
     """Remove possíveis tokens do texto antes de enviar alerta."""
     texto = (motivo or "").strip()
     texto = re.sub(
-        r"(?i)\b(refresh_token|access_token|token|bearer)\b[\s:=]+[^\s,;]+",
+        r"(?i)\b(refresh_token|access_token|token)\b\s*[:=]\s*[^\s,;]+",
         r"\1=***",
+        texto,
+    )
+    texto = re.sub(
+        r"(?i)\b(bearer)\b\s+[^\s,;]+",
+        r"\1 ***",
         texto,
     )
     return texto[:500]
@@ -163,6 +168,16 @@ def _alertar_token_travado(provedor: str, motivo: str) -> None:
     )
 
 
+def _imprimir_fechamento(exit_code: int, falhas: list[str]) -> None:
+    print("\n" + "=" * 60)
+    if falhas:
+        nomes = [item.split(":", 1)[0] for item in falhas]
+        print("Quebrou: " + ", ".join(nomes))
+        for item in falhas:
+            print(f"  - {item}")
+    print(f"Concluido — exit code: {exit_code}")
+
+
 def main() -> int:
     global _provedores_alertados
     _provedores_alertados = set()
@@ -172,6 +187,7 @@ def main() -> int:
     print("=" * 60)
 
     exit_code = 0
+    falhas: list[str] = []
     em_actions = os.getenv("GITHUB_ACTIONS") == "true"
     quer_sync = os.getenv("BLING_SYNC_GITHUB", "").strip().lower() in {"1", "true", "yes"}
 
@@ -236,6 +252,8 @@ def main() -> int:
                 print("  meta: ok — token longo renovado (~60 dias)")
                 if em_actions or quer_sync:
                     if not _sync_secrets_github(res_meta["access_token"], None, prefix="META"):
+                        print("  meta: falhou — sync dos secrets no GitHub")
+                        falhas.append("meta: sync dos secrets no GitHub")
                         exit_code = 1
                 else:
                     print(f"    META_ACCESS_TOKEN -> {res_meta['access_token']}")
@@ -244,10 +262,12 @@ def main() -> int:
                 print(f"  meta: falhou — {motivo}")
                 print("  Se o token longo expirou, gere um novo com pegar_token_meta.py")
                 _alertar_token_travado("meta", motivo)
+                falhas.append(f"meta: {motivo or 'falha na renovação'}")
                 exit_code = 1
         except Exception as exc:
             print(f"  meta: ERRO — {exc}")
             _alertar_token_travado("meta", str(exc))
+            falhas.append(f"meta: {exc}")
             exit_code = 1
 
     print("\n[ML / Shopee / Magalu / Amazon]")
@@ -259,8 +279,7 @@ def main() -> int:
 
     if not tem_ml and not tem_shopee and not tem_magalu and not tem_amazon:
         print("  Nenhuma credencial configurada — ignorado")
-        print("\n" + "=" * 60)
-        print(f"Concluido — exit code: {exit_code}")
+        _imprimir_fechamento(exit_code, falhas)
         return exit_code
 
     try:
@@ -282,12 +301,12 @@ def main() -> int:
                 print(f"  {nome}: ok")
             else:
                 motivo = str(payload.get("motivo", "") or "").strip()
-                if motivo:
-                    print(f"  {nome}: falhou — {motivo}")
-                else:
-                    print(f"  {nome}: falhou na renovação — ver erro acima")
-                    motivo = "falha na renovação — ver log"
-                _alertar_token_travado(nome, motivo)
+                if not motivo:
+                    motivo = "falha na renovação (sem detalhe do provedor)"
+                motivo_limpo = _sanitizar_motivo(motivo)
+                print(f"  {nome}: falhou — {motivo_limpo}")
+                falhas.append(f"{nome}: {motivo_limpo}")
+                _alertar_token_travado(nome, motivo_limpo)
                 exit_code = 1
 
         # Write-back: refresh_tokens rotativos — grava nos Secrets sem renovar de novo.
@@ -297,6 +316,8 @@ def main() -> int:
 
             tk = tokens_ml_atuais()
             if not _sync_secrets_github(tk["access_token"], tk["refresh_token"], prefix="ML"):
+                print("  mercadolivre: falhou — sync dos secrets no GitHub")
+                falhas.append("mercadolivre: sync dos secrets no GitHub")
                 exit_code = 1
 
         shopee_ok = resultados.get("shopee", {}).get("ok")
@@ -305,6 +326,8 @@ def main() -> int:
 
             tk = tokens_shopee_atuais()
             if not _sync_secrets_github(tk["access_token"], tk["refresh_token"], prefix="SHOPEE"):
+                print("  shopee: falhou — sync dos secrets no GitHub")
+                falhas.append("shopee: sync dos secrets no GitHub")
                 exit_code = 1
 
         magalu_ok = resultados.get("magalu", {}).get("ok")
@@ -313,6 +336,8 @@ def main() -> int:
 
             tk = tokens_magalu_atuais()
             if not _sync_secrets_github(tk["access_token"], tk["refresh_token"], prefix="MAGALU"):
+                print("  magalu: falhou — sync dos secrets no GitHub")
+                falhas.append("magalu: sync dos secrets no GitHub")
                 exit_code = 1
 
         amazon_ok = resultados.get("amazon", {}).get("ok")
@@ -321,14 +346,16 @@ def main() -> int:
 
             tk = tokens_amazon_atuais()
             if not _sync_secrets_github(tk["access_token"], tk["refresh_token"], prefix="AMAZON"):
+                print("  amazon: falhou — sync dos secrets no GitHub")
+                falhas.append("amazon: sync dos secrets no GitHub")
                 exit_code = 1
 
     except Exception as exc:
         print(f"  ERRO: {exc}")
+        falhas.append(f"renovacao marketplaces: {exc}")
         exit_code = 1
 
-    print("\n" + "=" * 60)
-    print(f"Concluido — exit code: {exit_code}")
+    _imprimir_fechamento(exit_code, falhas)
     try:
         from datetime import datetime, timezone
 

@@ -21,6 +21,32 @@ from core.log_opcional import (
 
 logger = logging.getLogger("token_manager")
 
+_ultimo_erro_token: dict[str, str] = {}
+
+
+def _registrar_erro_token(provedor: str, texto: str) -> None:
+    chave = (provedor or "").strip().lower()
+    if not chave:
+        return
+    _ultimo_erro_token[chave] = str(texto or "").strip()[:500]
+
+
+def ultimo_erro_token(provedor: str) -> str:
+    return _ultimo_erro_token.get((provedor or "").strip().lower(), "")
+
+
+def _provedor_do_erro_token(texto: str) -> str:
+    baixo = str(texto or "").lower()
+    if "magalu" in baixo or "magazine luiza" in baixo:
+        return "magalu"
+    if "shopee" in baixo:
+        return "shopee"
+    if "amazon" in baixo:
+        return "amazon"
+    if "mercado livre" in baixo or " token ml" in baixo or baixo.startswith("credenciais ml"):
+        return "mercadolivre"
+    return ""
+
 
 def _erro_bling_token(msg: str, *args) -> None:
     # Religar logs Bling (401/403/refresh): LOG_ERROS_BLING=1
@@ -30,7 +56,12 @@ def _erro_bling_token(msg: str, *args) -> None:
 def _erro_token_mp(msg: str, *args) -> None:
     # Religar Magalu / Shopee / Amazon: LOG_ERROS_TOKENS=1
     # Falhas críticas (invalid_grant / 401) sempre sobem como ERROR
+    # O motivo fica guardado mesmo quando o log está silenciado, para o
+    # scripts/renovar_tokens.py dizer qual marketplace quebrou.
     texto = msg % args if args else msg
+    provedor = _provedor_do_erro_token(texto)
+    if provedor:
+        _registrar_erro_token(provedor, texto)
     baixo = str(texto).lower()
     if any(x in baixo for x in ("invalid_grant", "401", "403", "unauthorized", "expired")):
         logger.error(texto)
@@ -213,6 +244,7 @@ def _renovar_token_ml():
 
     if not all([cfg.ML_CLIENT_ID, cfg.ML_CLIENT_SECRET, refresh]):
         logger.error("Credenciais ML ausentes para renovação de token.")
+        _registrar_erro_token("mercadolivre", "Credenciais ML ausentes para renovação de token.")
         return None
 
     data = {
@@ -274,10 +306,12 @@ def _renovar_token_ml():
 
     except ValueError as e:
         logger.error("Erro de parse da resposta do token ML: %s", e)
+        _registrar_erro_token("mercadolivre", f"Erro de parse da resposta do token ML: {e}")
         return None
     except Exception as e:
         incrementar("token.falha", tags=["provider:mercadolivre"])
         logger.error("Erro ao renovar token ML: %s", e)
+        _registrar_erro_token("mercadolivre", f"Erro ao renovar token ML: {e}")
         return None
 
 
@@ -667,10 +701,12 @@ def _magalu_canal_operando() -> bool:
 
 def _renovar_token_magalu():
     if _refresh_magalu_em_cooldown():
-        logger.warning(
+        motivo = (
             "Magalu refresh em cooldown após invalid_grant — "
             "rode pegar_token_magalu.py e atualize MAGALU_* / MAGALU_CHANNEL_ID."
         )
+        logger.warning(motivo)
+        _registrar_erro_token("magalu", motivo)
         return None
 
     if _pular_rotacao_oauth_sem_secret():
@@ -1268,16 +1304,32 @@ def renovar_todos_tokens() -> dict[str, dict]:
     parado, e o canal só liga depois da fase 3 do ML. Chat/API continuam
     bloqueados em skip_se_spec_inativo / canal_em_operacao.
     """
+    _ultimo_erro_token.clear()
+
     ml = _renovar_token_ml()
-    sp = _renovar_token_shopee() if _canal_marketplace_operando("shopee") else None
+    if _canal_marketplace_operando("shopee"):
+        sp = _renovar_token_shopee()
+    else:
+        sp = None
+        _registrar_erro_token("shopee", "canal fora de operação")
     mg = _renovar_token_magalu()
-    amz = _renovar_token_amazon() if _canal_marketplace_operando("amazon") else None
+    if _canal_marketplace_operando("amazon"):
+        amz = _renovar_token_amazon()
+    else:
+        amz = None
+        _registrar_erro_token("amazon", "canal fora de operação")
     # Bling NÃO entra aqui: é renovado separadamente (renovar_token_bling_detalhado),
     # pois o refresh_token rotaciona e seria consumido duas vezes.
 
+    def _payload(nome: str, token) -> dict:
+        if token:
+            return {"ok": True}
+        motivo = ultimo_erro_token(nome) or "falha na renovação (sem detalhe do provedor)"
+        return {"ok": False, "motivo": motivo}
+
     return {
-        "mercadolivre": {"ok": bool(ml)},
-        "shopee": {"ok": bool(sp)},
-        "magalu": {"ok": bool(mg)},
-        "amazon": {"ok": bool(amz)},
+        "mercadolivre": _payload("mercadolivre", ml),
+        "shopee": _payload("shopee", sp),
+        "magalu": _payload("magalu", mg),
+        "amazon": _payload("amazon", amz),
     }
