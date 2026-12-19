@@ -209,6 +209,37 @@ class TestMain(unittest.TestCase):
         self.assertEqual(resultado, 1)
         self.assertIn("falhou na renovação — ver erro acima", saida.getvalue())
 
+    def test_RT13_imprime_diagnostico_e_campo_errado(self):
+        env = {
+            **self._env_vazio(),
+            "MAGALU_CLIENT_ID": "cid",
+            "MAGALU_CLIENT_SECRET": "csec",
+            "MAGALU_REFRESH_TOKEN": "ref",
+        }
+        with patch.dict(os.environ, env):
+            m = _reload({})
+            mock_result = {
+                "mercadolivre": {"ok": True},
+                "shopee": {"ok": False},
+                "magalu": {
+                    "ok": False,
+                    "motivo": "Magalu recusou o refresh token (invalid_grant).",
+                    "campo": "MAGALU_REFRESH_TOKEN",
+                },
+                "amazon": {"ok": False},
+            }
+            saida = StringIO()
+            with patch("core.token_manager.renovar_todos_tokens", return_value=mock_result):
+                with patch("sys.stdout", saida):
+                    resultado = m.main()
+        texto = saida.getvalue()
+        self.assertEqual(resultado, 1)
+        self.assertIn("[Diagnóstico de credenciais]", texto)
+        self.assertIn("MAGALU_REFRESH_TOKEN: preenchido", texto)
+        self.assertIn("valor errado ou inválido — MAGALU_REFRESH_TOKEN", texto)
+        self.assertNotIn("csec", texto)
+        self.assertNotIn("  ref", texto)
+
 
 class TestWriteBackBling(unittest.TestCase):
     """Write-back do Bling quando GITHUB_ACTIONS ou BLING_SYNC_GITHUB."""

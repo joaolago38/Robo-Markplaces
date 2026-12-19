@@ -55,6 +55,7 @@ class TestRenovarTokenMagalu(unittest.TestCase):
         self.assertIsNone(out)
         self.assertIn("HTTP 400", logs.output[0])
         self.assertIn("invalid_grant", logs.output[0])
+        self.assertEqual(tm.ultimo_erro_magalu()["campo"], "MAGALU_REFRESH_TOKEN")
         mock_request.return_value.raise_for_status.assert_not_called()
 
     @patch.object(tm, "request")

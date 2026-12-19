@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
 from core.github_secrets import sync_secrets_github as _sync_secrets_github
 
 logger = logging.getLogger("renovar_tokens")
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
 try:
     from core.notificador import alertar_critico
@@ -171,6 +172,14 @@ def main() -> int:
     print("Renovacao de tokens — Robo-Markplaces")
     print("=" * 60)
 
+    try:
+        from core.diagnostico_renovacao import linhas_diagnostico
+
+        for linha in linhas_diagnostico(ROOT):
+            print(linha)
+    except Exception as exc:
+        print(f"  Diagnóstico de credenciais indisponível: {exc}")
+
     exit_code = 0
     em_actions = os.getenv("GITHUB_ACTIONS") == "true"
     quer_sync = os.getenv("BLING_SYNC_GITHUB", "").strip().lower() in {"1", "true", "yes"}
@@ -282,11 +291,14 @@ def main() -> int:
                 print(f"  {nome}: ok")
             else:
                 motivo = str(payload.get("motivo", "") or "").strip()
+                campo = str(payload.get("campo", "") or "").strip()
                 if motivo:
                     print(f"  {nome}: falhou — {motivo}")
                 else:
                     print(f"  {nome}: falhou na renovação — ver erro acima")
                     motivo = "falha na renovação — ver log"
+                if campo:
+                    print(f"  {nome}: valor errado ou inválido — {campo}")
                 _alertar_token_travado(nome, motivo)
                 exit_code = 1
 
@@ -333,7 +345,6 @@ def main() -> int:
         from datetime import datetime, timezone
 
         from core.atomic_io import escrever_json_atomico
-        from core.config import ROOT
 
         escrever_json_atomico(
             ROOT / "logs" / "renovacao_tokens_ultima.json",
