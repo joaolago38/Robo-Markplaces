@@ -446,18 +446,41 @@ class ColetaDemandaMlTests(unittest.TestCase):
         self.assertEqual(out["anuncios_avaliados"], 0)
 
     @patch.object(cd.ml_client, "_enabled", return_value=True)
-    @patch.object(cd.ml_client, "listar_pedidos_detalhado")
+    @patch.object(cd.ml_client, "listar_pedidos_detalhado", return_value=([], False))
     def test_funil_listagem_falha_continua_cego(self, mock_ped, _en):
         out = cd.coletar_funil_proprio(anuncios_prontos=[], listagem_ok=False)
         self.assertFalse(out["ok"])
         self.assertEqual(out["motivo"], "falha_listagem")
-        mock_ped.assert_not_called()
+        mock_ped.assert_called()
+
+    @patch.object(cd.ml_client, "_enabled", return_value=True)
+    @patch.object(cd.ml_client, "buscar_visitas_item", return_value={"disponivel": True, "visitas_7d": 20, "visitas_30d": 40})
+    @patch.object(
+        cd.ml_client,
+        "listar_pedidos_detalhado",
+        return_value=([{"order_id": "1", "itens": [{"item_id": "MLB9", "quantidade": 1, "preco_unitario": 10}]}], True),
+    )
+    def test_funil_listagem_falha_usa_pedidos(self, _ped, _vis, _en):
+        out = cd.coletar_funil_proprio(anuncios_prontos=[], listagem_ok=False)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["itens"][0]["item_id"], "MLB9")
 
     def test_sondar_faturamento_sem_token(self):
-        with patch.dict("os.environ", {"MP_ACCESS_TOKEN": "", "MERCADOPAGO_ACCESS_TOKEN": ""}, clear=False):
+        with patch.dict("os.environ", {"MP_ACCESS_TOKEN": "", "MERCADOPAGO_ACCESS_TOKEN": ""}, clear=False), patch.object(
+            cd.ml_client, "listar_pedidos_detalhado", return_value=([], False)
+        ):
             out = cd.sondar_faturamento_mp()
         self.assertEqual(out["status"], "cego")
         self.assertIn("MP_ACCESS_TOKEN", out["detalhe"])
+        self.assertIsNone(out["saldo"])
+
+    def test_sondar_faturamento_sem_token_usa_pedidos(self):
+        with patch.dict("os.environ", {"MP_ACCESS_TOKEN": "", "MERCADOPAGO_ACCESS_TOKEN": ""}, clear=False), patch.object(
+            cd.ml_client, "listar_pedidos_detalhado", return_value=([{"total": 80.5}], True)
+        ):
+            out = cd.sondar_faturamento_mp()
+        self.assertEqual(out["status"], "parcial")
+        self.assertEqual(out["receita_pedidos_30d"], 80.5)
         self.assertIsNone(out["saldo"])
 
     def test_saldo_mp_numero(self):

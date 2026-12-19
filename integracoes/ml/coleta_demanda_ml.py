@@ -189,12 +189,24 @@ def coletar_funil_proprio(
         anuncios = [
             a for a in anuncios if _titulo_bate(str(a.get("titulo") or ""), filtro_titulo)
         ]
+    pedidos: list[dict[str, Any]] = []
+    pedidos_ok = False
     if not anuncios and not listagem_ok_efetiva:
-        return _funil_falhou(dias, "falha_listagem")
+        pedidos, pedidos_ok = ml_client.listar_pedidos_detalhado(dias=dias)
+        vistos_fb: set[str] = set()
+        for ped in pedidos:
+            for it in ped.get("itens") or []:
+                iid = str(it.get("item_id") or "").strip()
+                if iid and iid not in vistos_fb:
+                    vistos_fb.add(iid)
+                    anuncios.append({"item_id": iid, "titulo": "", "sku": str(it.get("sku") or ""), "status": ""})
+        if not anuncios:
+            return _funil_falhou(dias, "falha_listagem")
     catalogo_vazio = not anuncios
     anuncios = anuncios[: max(0, max_anuncios)]
 
-    pedidos, pedidos_ok = ml_client.listar_pedidos_detalhado(dias=dias)
+    if not pedidos and not pedidos_ok:
+        pedidos, pedidos_ok = ml_client.listar_pedidos_detalhado(dias=dias)
     vendas_por_item: dict[str, int] = defaultdict(int)
     receita_por_item: dict[str, float] = defaultdict(float)
     for ped in pedidos:
@@ -515,6 +527,23 @@ def sondar_faturamento_mp() -> dict[str, Any]:
 
     token = (os.getenv("MP_ACCESS_TOKEN") or os.getenv("MERCADOPAGO_ACCESS_TOKEN") or "").strip()
     if not token:
+        pedidos, pedidos_ok = ml_client.listar_pedidos_detalhado(dias=30)
+        if pedidos_ok:
+            receita = 0.0
+            for ped in pedidos:
+                try:
+                    receita += float(ped.get("total") or 0)
+                except (TypeError, ValueError):
+                    continue
+            return {
+                "status": "parcial",
+                "detalhe": (
+                    "sem MP_ACCESS_TOKEN — saldo cego; "
+                    f"receita de pedidos pagos 30d = {round(receita, 2)}"
+                ),
+                "saldo": None,
+                "receita_pedidos_30d": round(receita, 2),
+            }
         return {
             "status": "cego",
             "detalhe": "sem MP_ACCESS_TOKEN — fatura/saldo não saem do token ML",

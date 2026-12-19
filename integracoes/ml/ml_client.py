@@ -519,29 +519,46 @@ def contar_envios_pendentes() -> dict:
         return {"ok": False, "total": 0, "motivo": str(exc)}
 
 
+def _total_claims_do_corpo(body: dict) -> int:
+    total = body.get("paging", {}).get("total") if isinstance(body.get("paging"), dict) else None
+    if total is None:
+        results = body.get("data") or body.get("results") or []
+        total = len(results) if isinstance(results, list) else 0
+    try:
+        return int(total or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def contar_claims_abertos() -> dict:
     """Claims/pós-venda abertos do vendedor. Nunca lança."""
     if not _enabled():
         return {"ok": False, "total": 0, "motivo": "ml_nao_configurado"}
+    tentativas = (
+        (f"{BASE}/v1/claims/search", {"status": "opened", "limit": 50}),
+        (
+            f"{BASE}/post-purchase/v1/claims/search",
+            {
+                "status": "opened",
+                "limit": 50,
+                "player_role": "respondent",
+                "player_user_id": seller_id_ativo(),
+            },
+        ),
+    )
+    ultimo_status = 0
     try:
-        r = _request_ml(
-            "GET",
-            f"{BASE}/v1/claims/search",
-            params={"status": "opened", "limit": 50},
-            timeout=20,
-        )
-        if status_http(r) == 404:
-            # Alguns apps não têm escopo de claims
-            return {"ok": False, "total": 0, "motivo": "claims_indisponivel"}
-        if status_http(r) != 200:
-            log_http_erro_listagem(logger, "ML contar_claims_abertos", r)
-            return {"ok": False, "total": 0, "motivo": f"http_{status_http(r)}"}
-        body = r.json() or {}
-        total = body.get("paging", {}).get("total")
-        if total is None:
-            results = body.get("data") or body.get("results") or []
-            total = len(results) if isinstance(results, list) else 0
-        return {"ok": True, "total": int(total or 0)}
+        for url, params in tentativas:
+            r = _request_ml("GET", url, params=params, timeout=20)
+            ultimo_status = status_http(r)
+            if ultimo_status == 200:
+                body = r.json() or {}
+                return {"ok": True, "total": _total_claims_do_corpo(body if isinstance(body, dict) else {})}
+            if ultimo_status not in (403, 404):
+                log_http_erro_listagem(logger, "ML contar_claims_abertos", r)
+                return {"ok": False, "total": 0, "motivo": f"http_{ultimo_status}"}
+        # Alguns apps não têm escopo de claims nos dois caminhos
+        return {"ok": False, "total": 0, "motivo": "claims_indisponivel"}
     except Exception as exc:
         logger.error("ML contar_claims_abertos erro: %s", exc)
         return {"ok": False, "total": 0, "motivo": str(exc)}
@@ -563,14 +580,35 @@ def obter_saude_conta() -> dict:
     reputacao = buscar_reputacao_vendedor()
     if ok:
         registrar_acesso("mercadolivre")
-    claims_rate = reputacao.get("metrics", {}).get("claims", {}).get("rate", 0) or 0
+    metrics_rep = reputacao.get("metrics") if isinstance(reputacao.get("metrics"), dict) else {}
+    claims_bloco = metrics_rep.get("claims") if isinstance(metrics_rep.get("claims"), dict) else None
+    claims_conhecido = isinstance(claims_bloco, dict) and "rate" in claims_bloco
+    try:
+        claims_rate = float(claims_bloco.get("rate") or 0) if claims_conhecido else None
+    except (TypeError, ValueError):
+        claims_rate = None
+        claims_conhecido = False
+
+    catalogo_ok = False
+    catalogo_motivo = "nao_sondado"
+    try:
+        listar_meus_anuncios(statuses=("active",), aplicar_foco=False)
+        meta = ultima_listagem_anuncios()
+        catalogo_ok = bool(meta.get("ok"))
+        catalogo_motivo = str(meta.get("motivo") or ("ok" if catalogo_ok else "falhou"))
+    except Exception as exc:
+        logger.error("ML obter_saude_conta listagem: %s", exc)
+        catalogo_ok = False
+        catalogo_motivo = "excecao"
 
     return {
         "configurado": True,
         "api_ok": ok,
         "pendencias": len(perguntas),
-        "claims_rate": float(claims_rate),
-        "claims_conhecido": True,
+        "claims_rate": claims_rate,
+        "claims_conhecido": claims_conhecido,
+        "catalogo_ok": catalogo_ok,
+        "catalogo_motivo": catalogo_motivo,
         "dias_sem_acesso": dias_sem_acesso("mercadolivre") or 0,
         "conta_id": seller_id_ativo(),
         "modelo": "ranking_ml",
@@ -1414,6 +1452,53 @@ def _hidratar_anuncios_por_ids(item_ids: list[str]) -> tuple[list[dict], list[st
     return ordenados, faltando
 
 
+def _ids_anuncios_via_pedidos(*, dias: int = 30) -> list[str]:
+    """Fallback parcial: IDs que apareceram em pedidos quando o search 403."""
+    pedidos, ok = listar_pedidos_detalhado(dias=dias, max_paginas=3)
+    if not ok and not pedidos:
+        return []
+    ids: list[str] = []
+    vistos: set[str] = set()
+    for ped in pedidos:
+        for item in ped.get("itens") or []:
+            if not isinstance(item, dict):
+                continue
+            iid = str(item.get("item_id") or "").strip()
+            if iid and iid not in vistos:
+                vistos.add(iid)
+                ids.append(iid)
+    return ids
+
+
+def _seller_do_token_ml() -> str:
+    try:
+        r = _request_ml("GET", f"{BASE}/users/me", timeout=15)
+        if status_http(r) != 200:
+            return ""
+        body = r.json() or {}
+        return str(body.get("id") or "").strip()
+    except Exception:
+        return ""
+
+
+def _buscar_ids_search(
+    seller: str,
+    status: str,
+    offset: int,
+    *,
+    extra: dict[str, Any] | None = None,
+):
+    params = {"status": status, "limit": 100, "offset": offset}
+    if extra:
+        params.update(extra)
+    return _request_ml(
+        "GET",
+        f"{BASE}/users/{seller}/items/search",
+        params=params,
+        timeout=20,
+    )
+
+
 def listar_meus_anuncios(
     *,
     statuses: tuple[str, ...] | list[str] | None = None,
@@ -1439,19 +1524,19 @@ def listar_meus_anuncios(
         item_ids: list[str] = []
         seen: set[str] = set()
         paging_total = 0
-        for status in status_list:
+        seller = seller_id_ativo()
+        extra_search: dict[str, Any] | None = None
+        search_falhou_status = 0
+
+        def _coletar_status(status: str, seller_busca: str, extra: dict[str, Any] | None) -> tuple[bool, int, int]:
+            nonlocal paging_total
             offset = 0
             total_status = 0
             while True:
                 r = None
                 for tentativa in range(2):
                     try:
-                        r = _request_ml(
-                            "GET",
-                            f"{BASE}/users/{seller_id_ativo()}/items/search",
-                            params={"status": status, "limit": 100, "offset": offset},
-                            timeout=20,
-                        )
+                        r = _buscar_ids_search(seller_busca, status, offset, extra=extra)
                         if status_http(r) == 200:
                             break
                         logger.warning(
@@ -1464,16 +1549,7 @@ def listar_meus_anuncios(
                             continue
                         raise
                 if r is None or status_http(r) != 200:
-                    if r is not None:
-                        log_http_erro_listagem(logger, "ML listar_meus_anuncios", r)
-                    reset_ultimo_filtro()
-                    _set_listagem_anuncios(
-                        ok=False,
-                        ids_busca=len(item_ids),
-                        paging_total=paging_total,
-                        motivo=f"search_http_{status_http(r) if r is not None else 0}",
-                    )
-                    return []
+                    return False, status_http(r) if r is not None else 0, total_status
                 body = r.json() or {}
                 chunk = body.get("results", []) or []
                 total_status = max(
@@ -1493,6 +1569,60 @@ def listar_meus_anuncios(
                 if len(chunk) < 100:
                     break
             paging_total += total_status
+            return True, 200, total_status
+
+        for status in status_list:
+            ok_status, http_status, _total = _coletar_status(status, seller, extra_search)
+            if ok_status:
+                continue
+            search_falhou_status = http_status
+            if http_status == 403:
+                token_seller = _seller_do_token_ml()
+                if token_seller and token_seller != seller:
+                    logger.warning(
+                        "ML listar_meus_anuncios 403 com seller=%s — repetindo com /users/me=%s",
+                        seller,
+                        token_seller,
+                    )
+                    seller = token_seller
+                    ok_status, http_status, _total = _coletar_status(status, seller, extra_search)
+                if not ok_status:
+                    extra_search = {"search_type": "scan"}
+                    ok_status, http_status, _total = _coletar_status(status, seller, extra_search)
+            if not ok_status:
+                search_falhou_status = http_status
+                break
+
+        if search_falhou_status:
+            fallback_ids = _ids_anuncios_via_pedidos()
+            if fallback_ids:
+                logger.warning(
+                    "ML listar_meus_anuncios search HTTP %s — fallback parcial via pedidos (%s ids)",
+                    search_falhou_status,
+                    len(fallback_ids),
+                )
+                normalized, faltando = _hidratar_anuncios_por_ids(fallback_ids)
+                reset_ultimo_filtro()
+                _set_listagem_anuncios(
+                    ok=False,
+                    ids_busca=len(fallback_ids),
+                    ids_ok=len(normalized),
+                    ids_faltando=faltando,
+                    paging_total=len(fallback_ids),
+                    motivo=f"search_http_{search_falhou_status}",
+                )
+                usar_foco = ML_IGNORAR_ANUNCIOS_FORA_FOCO if aplicar_foco is None else bool(aplicar_foco)
+                if usar_foco:
+                    normalized, _ = filtrar_anuncios_foco(normalized)
+                return normalized
+            reset_ultimo_filtro()
+            _set_listagem_anuncios(
+                ok=False,
+                ids_busca=len(item_ids),
+                paging_total=paging_total,
+                motivo=f"search_http_{search_falhou_status}",
+            )
+            return []
 
         normalized, faltando = _hidratar_anuncios_por_ids(item_ids)
         ok = not faltando

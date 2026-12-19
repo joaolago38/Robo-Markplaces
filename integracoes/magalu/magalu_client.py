@@ -33,7 +33,7 @@ BASE = "https://api.magalu.com"
 # (vendas_notificador não deve poluir o P1 vendas.busca_falhou com invalid_grant).
 _ULTIMA_LISTAGEM_PEDIDOS: dict = {"auth_quebrada": False, "status": 0}
 _AVISO_TENANT = {"feito": False}
-_TENANT_USERINFO = {"valor": "", "tentou": False}
+_TENANT_USERINFO = {"valor": "", "tentou": False, "seller": ""}
 _PERGUNTAS_SEM_ESCOPO = {"valor": False, "avisou": False}
 _PERGUNTAS_ESCOPO_PATH = _CFG_ROOT / "logs" / "magalu_perguntas_sem_escopo.json"
 _COOLDOWN_PERGUNTAS_ESCOPO_SEG = 12 * 3600
@@ -68,11 +68,71 @@ def _conta_cnpj() -> dict | None:
         return None
 
 
+_CHAVES_SELLER_MAGALU = (
+    "seller_id",
+    "sellerId",
+    "seller",
+    "merchant_id",
+    "merchantId",
+)
+
+
+def _seller_em_dict(data: dict, profundidade: int = 0) -> str:
+    if profundidade > 4 or not isinstance(data, dict):
+        return ""
+    for chave in _CHAVES_SELLER_MAGALU:
+        valor = data.get(chave)
+        if isinstance(valor, dict):
+            nested = _seller_em_dict(valor, profundidade + 1)
+            if nested:
+                return nested
+            continue
+        txt = str(valor or "").strip()
+        if txt and txt != "...":
+            return txt
+    return ""
+
+
+def _seller_do_token() -> str:
+    """Seller no JWT/userinfo. Tenant/channel não entra aqui — não é conta."""
+    from core.token_manager import _payload_jwt
+
+    tok = _token_atual()
+    seller = _seller_em_dict(_payload_jwt(tok))
+    if seller:
+        return seller
+    if _TENANT_USERINFO.get("seller"):
+        return str(_TENANT_USERINFO["seller"])
+    return ""
+
+
+def _seller_do_catalogo() -> str:
+    """Quando MAGALU_SELLER_ID está vazio, usa o seller único do catálogo."""
+    try:
+        from core.empresa.catalogo import listar_empresas
+        from core.empresa.overrides import aplicar_overrides_env
+        from core.marketplace_cnpj import _conta_id_empresa
+
+        ids: list[str] = []
+        for emp in listar_empresas(apenas_ativas=True):
+            sid = _conta_id_empresa(aplicar_overrides_env(emp), "magalu")
+            if sid and sid not in ids:
+                ids.append(sid)
+        if len(ids) == 1:
+            return ids[0]
+    except Exception:
+        return ""
+    return ""
+
+
 def seller_id_ativo() -> str:
     ativa = _conta_cnpj()
     if isinstance(ativa, dict) and str(ativa.get("conta_id") or "").strip():
         return str(ativa["conta_id"]).strip()
-    return str(MAGALU_SELLER_ID or "").strip()
+    env = str(MAGALU_SELLER_ID or getattr(cfg, "MAGALU_SELLER_ID", "") or "").strip()
+    if env:
+        return env
+    return _seller_do_token() or _seller_do_catalogo()
 
 
 def _token_da_conta() -> str:
@@ -143,7 +203,11 @@ def _tenant_via_userinfo(tok: str) -> str:
         if getattr(r, "status_code", 0) != 200:
             return ""
         corpo = r.json() if callable(getattr(r, "json", None)) else {}
-        tenant = tenant_payload_magalu(corpo if isinstance(corpo, dict) else {})
+        payload = corpo if isinstance(corpo, dict) else {}
+        seller = _seller_em_dict(payload)
+        if seller:
+            _TENANT_USERINFO["seller"] = seller
+        tenant = tenant_payload_magalu(payload)
         if tenant:
             _TENANT_USERINFO["valor"] = tenant
             cfg.MAGALU_CHANNEL_ID = tenant
@@ -493,20 +557,39 @@ def obter_saude_conta() -> dict:
             "claims_conhecido": False,
             "dias_sem_acesso": 999,
             "conta_id": seller_id_ativo(),
+            "chat_ok": False,
+            "devolucao_disponivel": False,
+            "ads_disponivel": False,
         }
 
-    perguntas, ok = _listar_perguntas_nao_respondidas_detalhado(limit=50)
-    if ok:
+    # Saúde da conta segue pedidos (open:order). Perguntas vivem em outro
+    # host/escopo: 422/403 no chat não pode marcar a API inteira como morta
+    # nem deixar de registrar acesso depois que o token voltou.
+    api_ok = False
+    try:
+        ping = _ping_pedidos(timeout=20)
+        api_ok = status_http(ping) == 200
+        if not api_ok:
+            log_http_erro_listagem(logger, "Magalu obter_saude_conta pedidos", ping)
+    except Exception as exc:
+        logger.error("Magalu obter_saude_conta ping pedidos: %s", exc)
+        api_ok = False
+
+    perguntas, chat_ok = _listar_perguntas_nao_respondidas_detalhado(limit=50)
+    if api_ok:
         registrar_acesso("magalu")
 
     return {
         "configurado": True,
-        "api_ok": ok,
-        "pendencias": len(perguntas),
+        "api_ok": api_ok,
+        "chat_ok": bool(chat_ok),
+        "pendencias": len(perguntas) if chat_ok else 0,
         "claims_rate": None,
         "claims_conhecido": False,
         "dias_sem_acesso": dias_sem_acesso("magalu") or 0,
         "conta_id": seller_id_ativo(),
+        "devolucao_disponivel": False,
+        "ads_disponivel": False,
         "modelo": "sla_magalu",
     }
 

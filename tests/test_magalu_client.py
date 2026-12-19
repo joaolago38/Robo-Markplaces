@@ -296,6 +296,13 @@ class TestManterContaAtiva(unittest.TestCase):
         self.assertEqual(out["acao"], "falha no keepalive")
 
 
+class TestSellerIdAtivo(unittest.TestCase):
+    @patch.object(mag, "MAGALU_SELLER_ID", "")
+    @patch.object(mag, "_seller_do_token", return_value="")
+    def test_usa_catalogo_quando_env_vazio(self, *_):
+        self.assertEqual(mag.seller_id_ativo(), "9fe0d853-732b-4e4a-a0b0-cff988ed043d")
+
+
 class TestObterSaudeConta(unittest.TestCase):
     @patch.object(mag, "MAGALU_REFRESH_TOKEN", "")
     @patch.object(mag, "MAGALU_ACCESS_TOKEN", "")
@@ -306,6 +313,7 @@ class TestObterSaudeConta(unittest.TestCase):
 
     @patch.object(mag, "dias_sem_acesso", return_value=0)
     @patch.object(mag, "registrar_acesso")
+    @patch.object(mag, "_ping_pedidos", return_value=_resp(200, {"data": []}))
     @patch.object(
         mag,
         "_listar_perguntas_nao_respondidas_detalhado",
@@ -315,7 +323,24 @@ class TestObterSaudeConta(unittest.TestCase):
     def test_configurado(self, *_):
         out = mag.obter_saude_conta()
         self.assertTrue(out["configurado"])
+        self.assertTrue(out["api_ok"])
+        self.assertTrue(out["chat_ok"])
         self.assertEqual(out["pendencias"], 2)
+
+    @patch.object(mag, "dias_sem_acesso", return_value=0)
+    @patch.object(mag, "registrar_acesso")
+    @patch.object(mag, "_ping_pedidos", return_value=_resp(200, {"data": []}))
+    @patch.object(
+        mag,
+        "_listar_perguntas_nao_respondidas_detalhado",
+        return_value=([], False),
+    )
+    @patch.object(mag, "MAGALU_ACCESS_TOKEN", "tok")
+    def test_saude_pedidos_ok_mesmo_com_chat_falho(self, *_):
+        out = mag.obter_saude_conta()
+        self.assertTrue(out["api_ok"])
+        self.assertFalse(out["chat_ok"])
+        mag.registrar_acesso.assert_called_once_with("magalu")
 
 
 class TestAtualizarPreco(unittest.TestCase):

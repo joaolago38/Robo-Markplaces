@@ -131,6 +131,22 @@ def _score_from_metrics(metrics: dict, nome: str = "") -> tuple[int, list[str], 
         score -= 20
         penalidades.append("estoque Amazon fora do sync Bling — risco de oversell / perder Buy Box")
 
+    if perfil == "magalu" and metrics.get("chat_ok") is False:
+        score -= 25
+        penalidades.append("perguntas Magalu indisponíveis — fila de atendimento sem leitura")
+    if perfil == "magalu" and metrics.get("devolucao_disponivel") is False:
+        penalidades.append("API Magalu não expõe taxa de devolução — score não assume 0%")
+    if perfil == "magalu" and not str(metrics.get("conta_id") or "").strip():
+        score -= 10
+        penalidades.append("seller/CNPJ Magalu sem identificação")
+
+    if perfil == "mercadolivre" and metrics.get("catalogo_ok") is False:
+        score -= 30
+        motivo = str(metrics.get("catalogo_motivo") or "falha na listagem")
+        penalidades.append(f"não foi possível listar os anúncios da conta ({motivo})")
+    if perfil == "mercadolivre" and metrics.get("claims_conhecido") is False:
+        penalidades.append("claims ML sem taxa na reputação — score não assume 0%")
+
     return max(0, min(100, score)), penalidades, None
 
 
@@ -230,6 +246,10 @@ def _ajustes_recomendados(metrics: dict, score_atual: int, media_historica: floa
         acoes.append("Buy Box: conferir preço, estoque e prazo — fila de chat não substitui isso")
         if metrics.get("estoque_sync") is False:
             acoes.append("incluir Amazon no sync de estoque Bling antes de operar anúncio")
+    if perfil == "magalu" and metrics.get("chat_ok") is False:
+        acoes.append("revalidar escopo de perguntas Magalu (WAITING_RESPONSE) e o host services.magalu.com")
+    if perfil == "mercadolivre" and metrics.get("catalogo_ok") is False:
+        acoes.append("liberar permissão do app para GET /users/{id}/items/search — 403 de PolicyAgent não é token")
     if score_atual < 60:
         acoes.append("reduzir mudanças agressivas de preço por 24h e estabilizar atendimento")
 

@@ -28,6 +28,8 @@ def _resp(status: int, body: dict | None = None) -> MagicMock:
 
 
 class TestMlRegistrarAcessoSoEmSucesso(unittest.TestCase):
+    @patch.object(ml_client, "listar_meus_anuncios", return_value=[])
+    @patch.object(ml_client, "ultima_listagem_anuncios", return_value={"ok": True, "motivo": ""})
     @patch.object(ml_client, "registrar_acesso")
     @patch.object(ml_client, "buscar_reputacao_vendedor", return_value={})
     @patch.object(ml_client, "_listar_perguntas_nao_respondidas_detalhado", return_value=([], False))
@@ -36,6 +38,8 @@ class TestMlRegistrarAcessoSoEmSucesso(unittest.TestCase):
         ml_client.obter_saude_conta()
         ml_client.registrar_acesso.assert_not_called()
 
+    @patch.object(ml_client, "listar_meus_anuncios", return_value=[])
+    @patch.object(ml_client, "ultima_listagem_anuncios", return_value={"ok": True, "motivo": ""})
     @patch.object(ml_client, "registrar_acesso")
     @patch.object(ml_client, "buscar_reputacao_vendedor", return_value={})
     @patch.object(ml_client, "_listar_perguntas_nao_respondidas_detalhado", return_value=([], True))
@@ -47,6 +51,7 @@ class TestMlRegistrarAcessoSoEmSucesso(unittest.TestCase):
 
 class TestMagaluRegistrarAcessoSoEmSucesso(unittest.TestCase):
     @patch.object(mag, "registrar_acesso")
+    @patch.object(mag, "_ping_pedidos", return_value=_resp(401, {}))
     @patch.object(mag, "_listar_perguntas_nao_respondidas_detalhado", return_value=([], False))
     @patch.object(mag, "MAGALU_ACCESS_TOKEN", "tok")
     def test_nao_registra_acesso_quando_busca_falha(self, *_patches):
@@ -54,9 +59,18 @@ class TestMagaluRegistrarAcessoSoEmSucesso(unittest.TestCase):
         mag.registrar_acesso.assert_not_called()
 
     @patch.object(mag, "registrar_acesso")
+    @patch.object(mag, "_ping_pedidos", return_value=_resp(200, {"data": []}))
     @patch.object(mag, "_listar_perguntas_nao_respondidas_detalhado", return_value=([{"id": 1}], True))
     @patch.object(mag, "MAGALU_ACCESS_TOKEN", "tok")
     def test_registra_acesso_quando_busca_funciona(self, *_patches):
+        mag.obter_saude_conta()
+        mag.registrar_acesso.assert_called_once_with("magalu")
+
+    @patch.object(mag, "registrar_acesso")
+    @patch.object(mag, "_ping_pedidos", return_value=_resp(200, {"data": []}))
+    @patch.object(mag, "_listar_perguntas_nao_respondidas_detalhado", return_value=([], False))
+    @patch.object(mag, "MAGALU_ACCESS_TOKEN", "tok")
+    def test_registra_acesso_quando_pedidos_ok_e_chat_falha(self, *_patches):
         mag.obter_saude_conta()
         mag.registrar_acesso.assert_called_once_with("magalu")
 
