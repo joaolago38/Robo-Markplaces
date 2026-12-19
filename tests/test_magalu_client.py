@@ -164,6 +164,41 @@ class TestListarPerguntas(unittest.TestCase):
         self.assertEqual(mag.listar_perguntas_nao_respondidas(), [{"id": "q1"}])
         url = mock_request.call_args[0][1]
         self.assertIn("https://services.magalu.com/v0/questions", url)
+        statuses = [call.kwargs["params"]["status"] for call in mock_request.call_args_list]
+        self.assertEqual(statuses, ["WAITING_RESPONSE", "RESPONSE_REJECTED"])
+        self.assertNotIn("pending", statuses)
+
+    @patch.object(mag, "request")
+    @patch.object(mag, "MAGALU_ACCESS_TOKEN", "tok")
+    def test_normaliza_pergunta_aninhada(self, mock_request):
+        def _lado(method, url, **kwargs):
+            status = kwargs["params"]["status"]
+            if status == "WAITING_RESPONSE":
+                return _resp(
+                    200,
+                    {
+                        "data": [
+                            {
+                                "id": "q9",
+                                "question": {"message": "Tem estoque?", "sku": "IMP-1"},
+                            }
+                        ]
+                    },
+                )
+            return _resp(200, {"data": []})
+
+        mock_request.side_effect = _lado
+        self.assertEqual(
+            mag.listar_perguntas_nao_respondidas(),
+            [
+                {
+                    "id": "q9",
+                    "question": "Tem estoque?",
+                    "text": "Tem estoque?",
+                    "sku": "IMP-1",
+                }
+            ],
+        )
 
     @patch.object(mag, "request")
     @patch.object(mag, "MAGALU_ACCESS_TOKEN", "tok")
