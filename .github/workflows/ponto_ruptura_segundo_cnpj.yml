@@ -94,6 +94,7 @@ jobs:
           MASTERPRINT_CNPJ: ${{ secrets.MASTERPRINT_CNPJ }}
           PONTO_RUPTURA_ATIVO: "1"
           PONTO_RUPTURA_ALERTA: "1"
+          PONTO_RUPTURA_TELEGRAM_CONSOLIDADO: "1"
       - name: Avaliar ruptura outra marca de esmalte
         run: |
           ARGS=""
@@ -118,6 +119,7 @@ jobs:
           ESMALTES_CNPJ: ${{ vars.ESMALTES_CNPJ || '52668583000127' }}
           PONTO_RUPTURA_ATIVO: "1"
           PONTO_RUPTURA_ALERTA: "1"
+          PONTO_RUPTURA_TELEGRAM_CONSOLIDADO: "1"
       - name: Publicar heartbeats de saude
         if: always()
         continue-on-error: true

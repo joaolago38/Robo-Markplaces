@@ -503,20 +503,25 @@ def _talvez_alertar(reg: dict[str, Any]) -> None:
     limiares = list(reg.get("limiares") or [])
     res = reg.get("resumo") or {}
     # 1 = Telegram a cada chamada real (origem, modelo, custo).
-    verbose = bool(getattr(c, "CLAUDE_ORCAMENTO_ALERTA_TODAS", True))
+    verbose = bool(getattr(c, "CLAUDE_ORCAMENTO_ALERTA_TODAS", False))
     chamada_bloqueada = (reg.get("resultado") or "").strip().lower() == "bloqueado"
+    origem = str(reg.get("origem") or "").strip().lower()
+    atribuicao_falhou = origem in ("", "desconhecido")
     deve = bool(limiares) or bool(res.get("bloqueado")) or (
-        verbose and not chamada_bloqueada
-    )
+        atribuicao_falhou and not chamada_bloqueada
+    ) or (verbose and not chamada_bloqueada)
     if not deve:
         return
     try:
         from core.notificador import alertar_gestor
 
+        titulo = "Claude — consumo API"
+        if atribuicao_falhou and not limiares and not res.get("bloqueado"):
+            titulo = "Claude — origem não atribuída"
         msg = montar_mensagem_telegram(
             res,
             evento=reg,
-            titulo="Claude — consumo API",
+            titulo=titulo,
         )
         # cooldown curto por limiar; verbose usa chave por minuto-bucket
         if limiares:
@@ -525,6 +530,9 @@ def _talvez_alertar(reg: dict[str, Any]) -> None:
         elif res.get("bloqueado"):
             chave = "claude_orcamento:bloqueado"
             cool = 1800
+        elif atribuicao_falhou:
+            chave = "claude_orcamento:origem_desconhecida"
+            cool = 21600
         else:
             chave = f"claude_orcamento:uso:{datetime.now(timezone.utc):%Y%m%d%H%M}"
             cool = 50  # ~1 alerta/min no burst

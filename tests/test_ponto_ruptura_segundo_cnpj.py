@@ -359,6 +359,30 @@ class TestMensagemEAgente(unittest.TestCase):
         mock_tg.assert_called_once()
         self.assertEqual(mock_tg.call_args.kwargs["chave"], "ponto_ruptura:cnae_prep")
 
+    def test_consolidado_adia_telegram_do_segundo_cnpj(self):
+        resultado = pr.avaliar_ponto_ruptura(
+            sinais=_sinais(),
+            cnae=_cnae(pronto=False),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "ponto.json"
+            with (
+                patch.object(agente, "avaliar_ponto_ruptura", return_value=resultado),
+                patch.object(agente, "PONTO_RUPTURA_ATIVO", True),
+                patch.object(agente, "PONTO_RUPTURA_ALERTA", True),
+                patch.object(agente, "SNAPSHOT_PATH", snap),
+                patch.object(agente, "gauge"),
+                patch.object(agente, "incrementar"),
+                patch.object(agente, "gestor_telegram_configurado", return_value=True),
+                patch.object(agente, "alertar_gestor", return_value=True) as mock_tg,
+                patch.object(agente, "escrever_json_atomico"),
+                patch.object(agente, "telegram_consolidado", return_value=True),
+            ):
+                out = agente.executar()
+        self.assertTrue(out["deve_alerta"])
+        self.assertFalse(out["alerta_enviado"])
+        mock_tg.assert_not_called()
+
     def test_agente_aproximando_nao_e_tapado_por_cnae(self):
         resultado = pr.avaliar_ponto_ruptura(
             sinais=_sinais(avaliacoes=12, nota=4.5, anuncios_ativos_foco=1),

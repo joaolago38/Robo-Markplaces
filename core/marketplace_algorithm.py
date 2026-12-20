@@ -202,17 +202,29 @@ def _detectar_variacoes_relevantes(metrics: dict, ponto_anterior: dict | None) -
     return variacoes
 
 
-def _ajustes_finos_vendas(variacoes: list[dict], score_atual: int) -> list[str]:
+def _ajustes_finos_vendas(
+    variacoes: list[dict],
+    score_atual: int,
+    *,
+    catalogo_ok: bool | None = None,
+) -> list[str]:
     acoes = []
+    listagem_falhou = catalogo_ok is False
     for v in variacoes:
         if v["metrica"] == "score" and v["variacao_pct"] <= -5:
-            acoes.append("Queda de performance: reduzir preço em 1-2% nos SKUs mais disputados por 24h.")
+            if listagem_falhou:
+                acoes.append(
+                    "Queda de score veio da listagem ML (403/PolicyAgent) — "
+                    "não reduzir preço até o catálogo voltar."
+                )
+            else:
+                acoes.append("Queda de performance: reduzir preço em 1-2% nos SKUs mais disputados por 24h.")
         elif v["metrica"] == "pendencias" and v["variacao_pct"] >= 5:
             acoes.append("Fila subiu: priorizar respostas e pós-venda para recuperar conversão.")
         elif v["metrica"] == "claims_rate" and v["variacao_pct"] >= 5:
             acoes.append("Reclamação em alta: revisar descrição/oferta e prazo para reduzir atrito.")
 
-    if score_atual >= 85 and not acoes:
+    if score_atual >= 85 and not acoes and not listagem_falhou:
         acoes.append("Performance estável: testar aumento fino de preço em 1% nos produtos com melhor giro.")
     return list(dict.fromkeys(acoes))
 
@@ -254,9 +266,16 @@ def _ajustes_recomendados(metrics: dict, score_atual: int, media_historica: floa
         acoes.append("reduzir mudanças agressivas de preço por 24h e estabilizar atendimento")
 
     if media_historica is not None and (media_historica - score_atual) >= 15:
-        acoes.append("queda brusca detectada: revisar títulos, preço e estoque imediatamente")
+        if perfil == "mercadolivre" and metrics.get("catalogo_ok") is False:
+            acoes.append(
+                "queda brusca de score com listagem bloqueada — "
+                "não revisar preço; liberar GET /users/{id}/items/search"
+            )
+        else:
+            acoes.append("queda brusca detectada: revisar títulos, preço e estoque imediatamente")
 
-    for ajuste in _ajustes_finos_vendas(variacoes, score_atual):
+    catalogo_ok = metrics.get("catalogo_ok") if perfil == "mercadolivre" else None
+    for ajuste in _ajustes_finos_vendas(variacoes, score_atual, catalogo_ok=catalogo_ok):
         acoes.append(ajuste)
 
     if not acoes:

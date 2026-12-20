@@ -57,6 +57,32 @@ def _data_brt() -> str:
     return datetime.now(brt).strftime("%d/%m/%Y %H:%M")
 
 
+def listagem_falhou_resumo(resumo: dict[str, Any] | None) -> tuple[bool, str]:
+    """True quando a listagem ML falhou — zeros de anúncio não são loja vazia."""
+    data = resumo if isinstance(resumo, dict) else {}
+    if data.get("listagem_ok") is False:
+        return True, str(data.get("listagem_motivo") or "falha_listagem")
+    if data.get("listagem_ok") is True:
+        return False, ""
+    integ = data.get("integridade") if isinstance(data.get("integridade"), dict) else {}
+    falhas = integ.get("falhas") or []
+    for falha in falhas:
+        texto = str(falha or "")
+        if texto.startswith("listagem:"):
+            return True, texto.split(":", 1)[-1] or "falha_listagem"
+    motivo = str(integ.get("motivo_listagem") or data.get("listagem_motivo") or "").strip()
+    if motivo and motivo not in ("ok", "nao_configurado"):
+        return True, motivo
+    pontos = data.get("pontos_cegos") if isinstance(data.get("pontos_cegos"), dict) else {}
+    for item in pontos.get("itens") or []:
+        if not isinstance(item, dict):
+            continue
+        detalhe = str(item.get("detalhe") or "").lower()
+        if "falha_listagem" in detalhe or "search_http_403" in detalhe:
+            return True, "search_http_403" if "403" in detalhe else "falha_listagem"
+    return False, ""
+
+
 def _texto_reputacao(rep: dict[str, Any]) -> dict[str, Any]:
     level_id = rep.get("level_id")
     if level_id is None or str(level_id).lower() in ("", "null", "none"):
@@ -119,6 +145,12 @@ def coletar_resumo_conta(*, max_anuncios_performance: int = 80) -> dict[str, Any
             statuses=("active", "paused"),
             aplicar_foco=False,
         )
+        meta_listagem = ml_client.ultima_listagem_anuncios()
+        listagem_ok = bool(meta_listagem.get("ok"))
+        # Lote preenchido implica listagem ok mesmo se o meta não foi atualizado (mock/legado).
+        if not listagem_ok and anuncios_todos:
+            listagem_ok = True
+        listagem_motivo = "" if listagem_ok else str(meta_listagem.get("motivo") or "falha_listagem")
         try:
             from integracoes.ml.integridade_dados_ml import executar as auditar_ml
 
@@ -152,7 +184,7 @@ def coletar_resumo_conta(*, max_anuncios_performance: int = 80) -> dict[str, Any
             dias=7,
             max_anuncios=max(1, int(max_anuncios_performance)),
             anuncios_prontos=anuncios,
-            listagem_ok=bool(ml_client.ultima_listagem_anuncios().get("ok")),
+            listagem_ok=listagem_ok,
         )
 
         a_melhorar: list[dict[str, Any]] = []
@@ -245,8 +277,8 @@ def coletar_resumo_conta(*, max_anuncios_performance: int = 80) -> dict[str, Any
             "anuncios_ativos_conta": ativos_conta,
             "anuncios_pausados_conta": pausados_conta,
             "anuncios_total": len(anuncios),
-            "listagem_ok": bool(ml_client.ultima_listagem_anuncios().get("ok")),
-            "listagem_motivo": str(ml_client.ultima_listagem_anuncios().get("motivo") or ""),
+            "listagem_ok": listagem_ok,
+            "listagem_motivo": listagem_motivo,
             "anuncios_premium": int(prateleiras.get("premium") or 0),
             "anuncios_classico": int(prateleiras.get("classico") or 0),
             "anuncios_ignorados_fora_foco": ignorados_fora_foco,
@@ -275,6 +307,7 @@ def coletar_resumo_conta(*, max_anuncios_performance: int = 80) -> dict[str, Any
                 anuncios_fora_de_foco=ignorados_fora_foco,
                 contexto="resumo_conta",
                 medir_mercado=False,
+                listagem_ok=listagem_ok,
             ),
             "funil_proprio": funil,
             "anuncios_amostra": [
@@ -456,44 +489,73 @@ def montar_mensagem_telegram(resumo: dict[str, Any]) -> str:
 
     rep = resumo.get("reputacao") if isinstance(resumo.get("reputacao"), dict) else {}
     nick = resumo.get("nickname") or "—"
+    falhou, motivo_listagem = listagem_falhou_resumo(resumo)
     linhas = [
         cabecalho_agente("resumo_conta_ml", "📋 *Resumo da conta — Mercado Livre*"),
         "",
         f"_Espelho do painel Resumo · {_data_brt()} BRT_",
         f"*Loja:* `{nick}` (seller `{resumo.get('seller_id') or '—'}`)",
         _linha_integridade(resumo.get("integridade")),
-        "",
-        "*Pendências nos anúncios*",
-        f"  • Perguntas: *{int(resumo.get('perguntas_pendentes') or 0)}*",
-        f"  • Anúncios a melhorar: *{int(resumo.get('anuncios_a_melhorar_total') or 0)}* "
-        f"(de {int(resumo.get('anuncios_total') or resumo.get('anuncios_ativos') or 0)} listados)",
-        f"  • Ativos (foco): *{int(resumo.get('anuncios_ativos') or 0)}* · "
-        f"Pausados (foco): *{int(resumo.get('anuncios_pausados') or 0)}*",
-        f"  • Exposição: *{int(resumo.get('anuncios_premium') or 0)}* Premium · "
-        f"*{int(resumo.get('anuncios_classico') or 0)}* Clássico",
-        f"  • Preços c/ sugestão ML: *{int(resumo.get('precos_pendencias_total') or 0)}*",
-        f"  • Publicidade (campanhas idle/pausadas): *{int(resumo.get('publicidade_recomendacoes') or 0)}*",
-        "",
-        "*Pendências em vendas*",
-        f"  • Envios pendentes: *{int(resumo.get('envios_pendentes') or 0)}*"
-        + ("" if resumo.get("envios_ok") else " _(API parcial)_"),
-        _linha_pos_venda(resumo),
-        "",
-        "*Reputação*",
-        f"  • Cor: *{rep.get('cor', '—')}*",
-        f"  • Vendas completadas: *{int(rep.get('vendas_completadas') or 0)}*",
-        f"  • Avaliações: *{int(rep.get('avaliacoes') or 0)}* · nota *{float(rep.get('nota') or 0):.1f}*",
-        (
-            f"  • Claims rate: *{float(rep.get('claims_rate') or 0) * 100:.2f}%*"
-            if rep.get("claims_rate_conhecido") is not False
-            else "  • Claims rate: *n/d* _(reputação sem métrica de claims)_"
-        ),
-        f"  • Mercado Líder: *{rep.get('power_seller', '—')}*",
     ]
+    if falhou:
+        linhas.extend(
+            [
+                "",
+                f"❌ *Listagem ML falhou* (`{motivo_listagem or 'falha_listagem'}`)",
+                "Token autentica; o app não listou os anúncios "
+                "(GET /users/{id}/items/search). "
+                "Contagens de anúncio, preço e “loja vazia” foram omitidas — "
+                "não são dado real.",
+                "*Ação:* liberar permissão PolicyAgent do app ML. "
+                "Não reative anúncio nem mexa em preço com base neste card.",
+            ]
+        )
+    linhas.extend(
+        [
+            "",
+            "*Pendências nos anúncios*",
+            f"  • Perguntas: *{int(resumo.get('perguntas_pendentes') or 0)}*",
+        ]
+    )
+    if falhou:
+        linhas.append("  • Anúncios / preços / exposição: *n/d* _(listagem falhou)_")
+    else:
+        linhas.extend(
+            [
+                f"  • Anúncios a melhorar: *{int(resumo.get('anuncios_a_melhorar_total') or 0)}* "
+                f"(de {int(resumo.get('anuncios_total') or resumo.get('anuncios_ativos') or 0)} listados)",
+                f"  • Ativos (foco): *{int(resumo.get('anuncios_ativos') or 0)}* · "
+                f"Pausados (foco): *{int(resumo.get('anuncios_pausados') or 0)}*",
+                f"  • Exposição: *{int(resumo.get('anuncios_premium') or 0)}* Premium · "
+                f"*{int(resumo.get('anuncios_classico') or 0)}* Clássico",
+                f"  • Preços c/ sugestão ML: *{int(resumo.get('precos_pendencias_total') or 0)}*",
+                f"  • Publicidade (campanhas idle/pausadas): *{int(resumo.get('publicidade_recomendacoes') or 0)}*",
+            ]
+        )
+    linhas.extend(
+        [
+            "",
+            "*Pendências em vendas*",
+            f"  • Envios pendentes: *{int(resumo.get('envios_pendentes') or 0)}*"
+            + ("" if resumo.get("envios_ok") else " _(API parcial)_"),
+            _linha_pos_venda(resumo),
+            "",
+            "*Reputação*",
+            f"  • Cor: *{rep.get('cor', '—')}*",
+            f"  • Vendas completadas: *{int(rep.get('vendas_completadas') or 0)}*",
+            f"  • Avaliações: *{int(rep.get('avaliacoes') or 0)}* · nota *{float(rep.get('nota') or 0):.1f}*",
+            (
+                f"  • Claims rate: *{float(rep.get('claims_rate') or 0) * 100:.2f}%*"
+                if rep.get("claims_rate_conhecido") is not False
+                else "  • Claims rate: *n/d* _(reputação sem métrica de claims)_"
+            ),
+            f"  • Mercado Líder: *{rep.get('power_seller', '—')}*",
+        ]
+    )
     if rep.get("sem_cor"):
         linhas.append("  _Ao alcançar 10 vendas você terá cor de reputação._")
     ignorados = int(resumo.get("anuncios_ignorados_fora_foco") or 0)
-    if ignorados > 0:
+    if not falhou and ignorados > 0:
         n_conta = int(resumo.get("anuncios_ativos_conta") or 0) + int(
             resumo.get("anuncios_pausados_conta") or 0
         )
@@ -506,12 +568,16 @@ def montar_mensagem_telegram(resumo: dict[str, Any]) -> str:
             f"  _{ignorados} anúncio(s) de bolsas/legado ignorados.{extra_api} "
             "Radar só vê Impala/Masterprint. Reputação da conta continua valendo._"
         )
-    if int(resumo.get("anuncios_total") or 0) == 0 and ignorados > 0:
+    if not falhou and int(resumo.get("anuncios_total") or 0) == 0 and ignorados > 0:
         linhas.append(
             "  _Nenhum anúncio do foco no ar. MIMO-003 / PERL-004 ainda sem MLB "
             "(item_id MLB_PREENCHER). Publique os kits Impala quando o estoque estiver pronto._"
         )
-    elif int(resumo.get("anuncios_pausados") or 0) > 0 and int(resumo.get("anuncios_ativos") or 0) == 0:
+    elif (
+        not falhou
+        and int(resumo.get("anuncios_pausados") or 0) > 0
+        and int(resumo.get("anuncios_ativos") or 0) == 0
+    ):
         linhas.append(
             "  ⚠️ *Todos os anúncios do foco estão pausados* — reative para voltar a vender."
         )
@@ -524,7 +590,7 @@ def montar_mensagem_telegram(resumo: dict[str, Any]) -> str:
         ]
     )
 
-    melhorar = resumo.get("anuncios_a_melhorar") or []
+    melhorar = [] if falhou else (resumo.get("anuncios_a_melhorar") or [])
     if melhorar:
         linhas.append("")
         linhas.append("*Top anúncios a melhorar*")
@@ -535,7 +601,7 @@ def montar_mensagem_telegram(resumo: dict[str, Any]) -> str:
                 f"{row.get('titulo', '')}\n    _{acoes}_"
             )
 
-    precos = resumo.get("precos_pendencias") or []
+    precos = [] if falhou else (resumo.get("precos_pendencias") or [])
     aplicaveis = [p for p in precos if p.get("aplicavel") and p.get("preco_sugerido")]
     if aplicaveis:
         linhas.append("")
@@ -547,7 +613,7 @@ def montar_mensagem_telegram(resumo: dict[str, Any]) -> str:
                 f"({float(p.get('percent_difference') or 0):+.1f}%)"
             )
 
-    amostra = resumo.get("anuncios_amostra") or []
+    amostra = [] if falhou else (resumo.get("anuncios_amostra") or [])
     if amostra:
         linhas.append("")
         linhas.append("*Seus anúncios (amostra)*")
@@ -558,13 +624,22 @@ def montar_mensagem_telegram(resumo: dict[str, Any]) -> str:
                 f"{int(a.get('vendidos') or 0)} vend. — {a.get('titulo', '')}"
             )
 
-    linhas.extend(
-        [
-            "",
-            "*Ação:* abra mercadolivre.com.br/resumo para fatura/saldo; "
-            "corrija anúncios a melhorar e responda perguntas.",
-        ]
-    )
+    if falhou:
+        linhas.extend(
+            [
+                "",
+                "*Ação:* liberar GET /users/{id}/items/search no app ML; "
+                "fatura/saldo continuam em mercadolivre.com.br/resumo.",
+            ]
+        )
+    else:
+        linhas.extend(
+            [
+                "",
+                "*Ação:* abra mercadolivre.com.br/resumo para fatura/saldo; "
+                "corrija anúncios a melhorar e responda perguntas.",
+            ]
+        )
     pontos = resumo.get("pontos_cegos")
     if isinstance(pontos, dict):
         from integracoes.ml.coleta_demanda_ml import formatar_secao_pontos_cegos

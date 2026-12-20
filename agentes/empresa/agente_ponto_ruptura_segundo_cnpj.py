@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Any
 
@@ -34,6 +35,15 @@ logger = logging.getLogger("agente_ponto_ruptura_segundo_cnpj")
 
 SNAPSHOT_PATH = ROOT / "logs" / "ponto_ruptura_segundo_cnpj_ultima.json"
 HEARTBEAT_PATH = SNAPSHOT_PATH
+
+
+def telegram_consolidado() -> bool:
+    return os.getenv("PONTO_RUPTURA_TELEGRAM_CONSOLIDADO", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
 
 
 def _ok_txt(ok: bool) -> str:
@@ -178,9 +188,12 @@ def executar(*, enviar_alerta: bool = True, forcar: bool = False) -> dict[str, A
         msg = montar_mensagem(resultado, modo=modo)
         resultado["mensagem"] = msg
         resultado["modo_alerta"] = modo
+        resultado["deve_alerta"] = bool(deve)
 
         enviado = False
-        if enviar_alerta and PONTO_RUPTURA_ALERTA and deve:
+        if telegram_consolidado():
+            logger.info("Telegram ruptura consolidado — 2º CNPJ adia o envio")
+        elif enviar_alerta and PONTO_RUPTURA_ALERTA and deve:
             if not gestor_telegram_configurado():
                 logger.warning("Telegram gestor não configurado — ponto de ruptura sem envio")
             else:

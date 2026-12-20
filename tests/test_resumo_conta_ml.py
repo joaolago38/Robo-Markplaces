@@ -305,6 +305,67 @@ class TestResumoContaMl(unittest.TestCase):
         msg = rc.montar_mensagem_telegram({"ok": False, "erro": "ml_nao_configurado"})
         self.assertIn("Falha", msg)
 
+    def test_mensagem_listagem_falhou_omite_zeros(self):
+        resumo = {
+            "ok": True,
+            "nickname": "LOJA",
+            "seller_id": "1",
+            "perguntas_pendentes": 2,
+            "anuncios_a_melhorar_total": 0,
+            "anuncios_total": 0,
+            "anuncios_ativos": 0,
+            "anuncios_pausados": 0,
+            "anuncios_premium": 0,
+            "anuncios_classico": 0,
+            "precos_pendencias_total": 0,
+            "publicidade_recomendacoes": 0,
+            "envios_pendentes": 1,
+            "envios_ok": True,
+            "pos_venda_ok": True,
+            "pos_venda_claims": 0,
+            "faturamento_nota": "ok",
+            "listagem_ok": False,
+            "listagem_motivo": "search_http_403",
+            "reputacao": {
+                "cor": "Verde",
+                "vendas_completadas": 50,
+                "avaliacoes": 20,
+                "nota": 4.9,
+                "claims_rate": 0,
+                "power_seller": "—",
+                "sem_cor": False,
+            },
+            "integridade": {
+                "pct": 50.0,
+                "meta_pct": 99.99,
+                "atinge_meta": False,
+                "motivo_listagem": "search_http_403",
+                "falhas": ["listagem:search_http_403"],
+            },
+            "pontos_cegos": {
+                "cegos": 1,
+                "parciais": 0,
+                "oks": 0,
+                "itens": [
+                    {
+                        "id": "anuncios_fora_de_foco",
+                        "rotulo": "Anúncios fora do foco Impala/Masterprint",
+                        "status": "cego",
+                        "detalhe": "listagem falhou — não dá para afirmar que o foco cobriu a conta",
+                    }
+                ],
+            },
+        }
+        msg = rc.montar_mensagem_telegram(resumo)
+        self.assertIn("Listagem ML falhou", msg)
+        self.assertIn("search_http_403", msg)
+        self.assertIn("Perguntas: *2*", msg)
+        self.assertNotIn("Ativos (foco): *0*", msg)
+        self.assertNotIn("listagem do foco cobriu a conta", msg)
+        self.assertNotIn("corrija anúncios a melhorar", msg)
+        self.assertIn("PolicyAgent", msg)
+        self.assertLess(msg.index("Listagem ML falhou"), msg.index("Pendências nos anúncios"))
+
 
 if __name__ == "__main__":
     unittest.main()

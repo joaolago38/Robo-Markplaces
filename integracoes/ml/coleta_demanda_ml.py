@@ -635,6 +635,7 @@ def montar_pontos_cegos(
     faturamento: dict[str, Any] | None = None,
     anuncios_fora_de_foco: int | None = None,
     medir_mercado: bool = True,
+    listagem_ok: bool | None = None,
 ) -> dict[str, Any]:
     """Flags estruturados do que a API entrega vs ponto cego."""
     cons = consolidado or {}
@@ -729,18 +730,28 @@ def montar_pontos_cegos(
         )
     if anuncios_fora_de_foco is not None:
         fora = _i(anuncios_fora_de_foco)
-        itens.append(
-            {
-                "id": "anuncios_fora_de_foco",
-                "rotulo": "Anúncios fora do foco Impala/Masterprint",
-                "status": "parcial" if fora > 0 else "ok",
-                "detalhe": (
-                    f"{fora} anúncio(s) fora do radar de listing"
-                    if fora > 0
-                    else "listagem do foco cobriu a conta"
-                ),
-            }
-        )
+        if listagem_ok is False:
+            itens.append(
+                {
+                    "id": "anuncios_fora_de_foco",
+                    "rotulo": "Anúncios fora do foco Impala/Masterprint",
+                    "status": "cego",
+                    "detalhe": "listagem falhou — não dá para afirmar que o foco cobriu a conta",
+                }
+            )
+        else:
+            itens.append(
+                {
+                    "id": "anuncios_fora_de_foco",
+                    "rotulo": "Anúncios fora do foco Impala/Masterprint",
+                    "status": "parcial" if fora > 0 else "ok",
+                    "detalhe": (
+                        f"{fora} anúncio(s) fora do radar de listing"
+                        if fora > 0
+                        else "listagem do foco cobriu a conta"
+                    ),
+                }
+            )
     if _contexto_cnpj2(contexto):
         ident = identidade_cnpj2
         if not isinstance(ident, dict):

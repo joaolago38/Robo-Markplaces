@@ -392,7 +392,17 @@ class ColetaDemandaMlTests(unittest.TestCase):
         self.assertEqual(ids["claims"], "parcial")
         self.assertEqual(ids["faturamento_mp"], "cego")
         self.assertEqual(ids["anuncios_fora_de_foco"], "parcial")
-        self.assertEqual(pc["ranking_fonte_sugerida"], "seller")
+
+    def test_pontos_cegos_listagem_falhou_nao_marca_foco_ok(self):
+        pc = cd.montar_pontos_cegos(
+            anuncios_fora_de_foco=0,
+            medir_mercado=False,
+            listagem_ok=False,
+        )
+        item = next(i for i in pc["itens"] if i["id"] == "anuncios_fora_de_foco")
+        self.assertEqual(item["status"], "cego")
+        self.assertIn("listagem falhou", item["detalhe"])
+        self.assertNotEqual(item["detalhe"], "listagem do foco cobriu a conta")
 
     @patch.object(cd.ml_client, "_enabled", return_value=True)
     @patch("integracoes.ml.analise_loja_concorrente.buscar_perfil_loja")

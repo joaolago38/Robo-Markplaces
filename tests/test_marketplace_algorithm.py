@@ -92,6 +92,37 @@ class MarketplaceAlgorithmTests(unittest.TestCase):
         self.assertLess(out["score"], 80)
         self.assertEqual(out["status"], "atencao")
         self.assertTrue(any("listar os anúncios" in p for p in out["penalidades"]))
+        self.assertFalse(any("Queda de performance: reduzir preço" in a for a in out["acoes_recomendadas"]))
+        self.assertTrue(any("PolicyAgent" in a or "items/search" in a for a in out["acoes_recomendadas"]))
+
+    def test_queda_score_por_403_nao_pede_corte_de_preco(self):
+        avaliar_marketplace(
+            "mercadolivre",
+            {
+                "configurado": True,
+                "api_ok": True,
+                "pendencias": 0,
+                "claims_rate": 0.0,
+                "claims_conhecido": True,
+                "catalogo_ok": True,
+                "dias_sem_acesso": 0,
+            },
+        )
+        out = avaliar_marketplace(
+            "mercadolivre",
+            {
+                "configurado": True,
+                "api_ok": True,
+                "pendencias": 0,
+                "claims_rate": 0.0,
+                "claims_conhecido": True,
+                "catalogo_ok": False,
+                "catalogo_motivo": "search_http_403",
+                "dias_sem_acesso": 0,
+            },
+        )
+        self.assertFalse(any("Queda de performance: reduzir preço" in a for a in out["acoes_recomendadas"]))
+        self.assertTrue(any("não reduzir preço" in a or "listagem" in a.lower() for a in out["acoes_recomendadas"]))
 
     def test_magalu_chat_falho_nao_fica_saudavel(self):
         out = avaliar_marketplace(

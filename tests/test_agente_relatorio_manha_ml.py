@@ -88,6 +88,36 @@ class RelatorioManhaMlTests(unittest.TestCase):
         self.assertIn("fora do foco", "\n".join(foco))
         self.assertNotIn("verifique token", "\n".join(falha))
 
+    def test_relatorio_omite_preco_quando_listagem_falha(self):
+        ml = {
+            "ok": True,
+            "conta": {"perguntas_pendentes": 0, "saude": {}},
+            "ads": {},
+            "concorrencia": [],
+            "catalogo": {"situacao": "falha_listagem", "detalhe": "search_http_403"},
+            "recomendacoes": ["Listagem ML falhou (search_http_403)."],
+        }
+        precos = {
+            "analises": [
+                {
+                    "sku": "IMP-BAIL-005",
+                    "canal": "mercadolivre",
+                    "preco_atual": 48.90,
+                    "preco_sugerido": 45.90,
+                    "delta": -3.0,
+                    "acao": "reduzir",
+                    "prioridade": "alta",
+                    "preco_concorrente": 0.0,
+                    "lucro_operacao": {"lucro_ok": True, "margem_sugerida_pct": 22.5, "sugerido_reais": 10.5},
+                }
+            ]
+        }
+        msg = rel._montar_relatorio(ml, precos, {"resultados": [], "alertas": []}, {"resultados": []})
+        self.assertIn("Listagem ML falhou", msg)
+        self.assertIn("propostas de preço omitidas", msg)
+        self.assertNotIn("IMP-BAIL-005", msg)
+        self.assertNotIn("R$ 0,00", msg)
+
     @patch.object(rel, "alertar_gestor", return_value=True)
     @patch("agentes.esmaltes.agente_monitor_mercado_esmaltes.executar")
     @patch("agentes.esmaltes.agente_monitor_anita.executar")

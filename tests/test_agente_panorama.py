@@ -295,18 +295,20 @@ class TestColetores(unittest.TestCase):
     def test_coletar_magalu_desligado(self, *_):
         self.assertEqual(pan._coletar_magalu()["configurado"], False)
 
-    @patch.object(pan.magalu_client, "listar_pedidos", side_effect=RuntimeError("pedidos"))
-    @patch.object(pan.magalu_client, "listar_perguntas_nao_respondidas", side_effect=RuntimeError("perg"))
+    @patch.object(pan.magalu_client, "listar_pedidos_detalhado", side_effect=RuntimeError("pedidos"))
+    @patch.object(pan.magalu_client, "_listar_perguntas_nao_respondidas_detalhado", side_effect=RuntimeError("perg"))
     @patch.object(pan.magalu_client, "obter_saude_conta", side_effect=RuntimeError("saude"))
     @patch.object(pan.magalu_client, "_enabled", return_value=True)
     def test_coletar_magalu_erros(self, *_):
         out = pan._coletar_magalu()
-        self.assertEqual(out["pedidos_total"], 0)
-        self.assertEqual(out["perguntas_pendentes"], 0)
+        self.assertIsNone(out["pedidos_total"])
+        self.assertIsNone(out["perguntas_pendentes"])
+        self.assertFalse(out["perguntas_ok"])
+        self.assertFalse(out["pedidos_ok"])
         self.assertIn("erro_saude", out)
 
-    @patch.object(pan.magalu_client, "listar_pedidos", return_value=[])
-    @patch.object(pan.magalu_client, "listar_perguntas_nao_respondidas", return_value=[])
+    @patch.object(pan.magalu_client, "listar_pedidos_detalhado", return_value=([], True))
+    @patch.object(pan.magalu_client, "_listar_perguntas_nao_respondidas_detalhado", return_value=([], True))
     @patch.object(pan.magalu_client, "obter_saude_conta", return_value={"configurado": True})
     @patch.object(pan.magalu_client, "_enabled", return_value=True)
     def test_coletar_magalu_ligado(self, *_):
@@ -317,15 +319,24 @@ class TestColetores(unittest.TestCase):
         self.assertEqual(pan._coletar_bling()["configurado"], False)
 
     @patch.object(pan.bling_client, "estoques_criticos", side_effect=RuntimeError("est"))
-    @patch.object(pan.bling_client, "listar_produtos", side_effect=RuntimeError("prod"))
+    @patch.object(pan.bling_client, "listar_produtos_detalhado", side_effect=RuntimeError("prod"))
     @patch.object(pan, "_bling_configurado", return_value=True)
     def test_coletar_bling_erros(self, *_):
         out = pan._coletar_bling()
-        self.assertEqual(out["total_produtos"], 0)
-        self.assertEqual(out["estoque_critico_total"], 0)
+        self.assertIsNone(out["total_produtos"])
+        self.assertFalse(out["produtos_ok"])
+        self.assertIsNone(out["estoque_critico_total"])
+
+    @patch.object(pan.bling_client, "listar_produtos_detalhado", return_value=([], False))
+    @patch.object(pan, "_bling_configurado", return_value=True)
+    def test_coletar_bling_indisponivel_nao_e_zero(self, *_):
+        out = pan._coletar_bling()
+        self.assertFalse(out["produtos_ok"])
+        self.assertIsNone(out["total_produtos"])
+        self.assertEqual(out["erro_produtos"], "bling_indisponivel")
 
     @patch.object(pan.bling_client, "estoques_criticos", return_value=[])
-    @patch.object(pan.bling_client, "listar_produtos", return_value=[{"sku": "A"}])
+    @patch.object(pan.bling_client, "listar_produtos_detalhado", return_value=([{"sku": "A"}], True))
     @patch.object(pan, "_bling_configurado", return_value=True)
     def test_coletar_bling_ligado(self, *_):
         self.assertEqual(pan._coletar_bling()["total_produtos"], 1)
@@ -448,6 +459,47 @@ class TestHelpersPanorama(unittest.TestCase):
         pan.alertar_gestor.assert_called_once()
         msg = pan.alertar_gestor.call_args[0][0]
         self.assertIn("Parâmetros atuais", msg)
+
+    def test_resumo_separa_falha_de_zero(self):
+        texto = pan._resumo_por_regras(
+            {
+                "configurado": True,
+                "urgentes": [],
+                "monitor": {
+                    "conta": {"perguntas_pendentes": 0},
+                    "catalogo": {"situacao": "falha_listagem", "detalhe": "search_http_403"},
+                },
+            },
+            {"configurado": True, "perguntas_ok": True, "perguntas_pendentes": 1, "pedidos_ok": True, "pedidos_total": 2},
+            {
+                "configurado": True,
+                "produtos_ok": False,
+                "erro_produtos": "bling_indisponivel",
+                "total_produtos": None,
+            },
+            {"prontos": 0, "a_faturar": 0},
+            ["ML: listagem falhou (search_http_403)", "Bling: coleta indisponível (bling_indisponivel)"],
+            [],
+        )
+        self.assertIn("listagem falhou", texto)
+        self.assertIn("bling_indisponivel", texto)
+        self.assertNotIn("Bling: 0 produto", texto)
+        self.assertNotIn("Nenhum alerta crítico imediato", texto)
+        alertas = pan._montar_alertas(
+            {
+                "configurado": True,
+                "monitor": {
+                    "conta": {"perguntas_pendentes": 0},
+                    "catalogo": {"situacao": "falha_listagem", "detalhe": "search_http_403"},
+                    "ads": {},
+                },
+            },
+            {"configurado": True, "perguntas_ok": True, "perguntas_pendentes": 0, "pedidos_ok": True},
+            {"configurado": True, "produtos_ok": False, "erro_produtos": "bling_indisponivel"},
+            {},
+        )
+        self.assertTrue(any("listagem falhou" in a for a in alertas))
+        self.assertTrue(any("bling_indisponivel" in a for a in alertas))
 
 
 class TestMainModule(unittest.TestCase):
