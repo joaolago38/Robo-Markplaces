@@ -326,6 +326,49 @@ class TestAgente(unittest.TestCase):
         mock_tg.assert_called_once()
         self.assertEqual(mock_tg.call_args.kwargs["agente_id"], "ponto_ruptura_outra_marca")
 
+    def test_consolidado_envia_um_telegram(self):
+        resultado = om.avaliar_ruptura_outra_marca(
+            ruptura_impala={"liberado": True, "aproximando": False, "veredito": "liberado"},
+            candidatas=[_candidata("anita", score=1202, anuncios=8, vendidos=120)],
+            canais=_canais(),
+            resumo={"anuncios_ativos": 1},
+            catalogo=_CATALOGO,
+            cnae=_cnae(),
+        )
+        segundo = {
+            "ok": True,
+            "veredito": "ainda_nao",
+            "progresso_pct": 40,
+            "checks_ok": 2,
+            "checks_total": 5,
+            "checks": [],
+            "cnae_preparacao": {"pronto": False, "gaps_n": 1, "itens": []},
+            "modo_alerta": "cnae",
+            "deve_alerta": True,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "ponto.json"
+            with (
+                patch.object(agente, "avaliar_ruptura_outra_marca", return_value=resultado),
+                patch.object(agente, "PONTO_RUPTURA_ATIVO", True),
+                patch.object(agente, "PONTO_RUPTURA_ALERTA", True),
+                patch.object(agente, "SNAPSHOT_PATH", snap),
+                patch.object(agente, "gauge"),
+                patch.object(agente, "incrementar"),
+                patch.object(agente, "gestor_telegram_configurado", return_value=True),
+                patch.object(agente, "alertar_gestor", return_value=True) as mock_tg,
+                patch.object(agente, "escrever_json_atomico"),
+                patch.object(agente, "telegram_consolidado", return_value=True),
+                patch.object(agente, "ler_json", return_value=segundo),
+            ):
+                out = agente.executar()
+        self.assertTrue(out["alerta_enviado"])
+        mock_tg.assert_called_once()
+        self.assertEqual(mock_tg.call_args.kwargs["chave"], "ponto_ruptura:consolidado")
+        self.assertIn("Ponto de ruptura — Impala", out["mensagem"])
+        self.assertIn("Segundo CNPJ", out["mensagem"])
+        self.assertIn("Outra marca", out["mensagem"])
+
     def test_agente_desligado(self):
         with patch.object(agente, "PONTO_RUPTURA_ATIVO", False):
             out = agente.executar()

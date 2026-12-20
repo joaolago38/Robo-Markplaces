@@ -301,7 +301,7 @@ Cada agente monta um **resumo em português**, com SKU, nome, preço, %, MLB, li
 - **Ads ML**: pergunta de confirmação antes de ligar/pausar/escalar Product Ads.
 - **Ciclo 30 min** (`orquestrador`): consolidado do que passou/falhou — não o relatório completo de cada agente.
 - **Operação / estoque / repricing**: snapshot ou falha de aplicação (contagens tipo `1/1`, SKUs).
-- **Claude**: **não** vai prompt, contexto JSON nem a resposta completa da API. O digest 6h (`agente_consumo_claude`) manda US$ usado/restante, assertividade e gráficos. Com `CLAUDE_ORCAMENTO_ALERTA_TODAS=1` (padrão) também alerta a cada chamada (origem, modelo, custo). Limiar e hard-stop continuam. Alguns agentes ainda colam um **resumo curto** da síntese (operação 24h, playbook, confirmação Ads).
+- **Claude**: **não** vai prompt, contexto JSON nem a resposta completa da API. O digest 6h (`agente_consumo_claude`) manda US$ usado/restante, assertividade e gráficos. Com `CLAUDE_ORCAMENTO_ALERTA_TODAS=1` também alerta a cada chamada (origem, modelo, custo). O padrão é `0`: Telegram só em limiar, hard-stop e origem `desconhecido`. O ping por chamada fica no Datadog. Alguns agentes ainda colam um **resumo curto** da síntese (operação 24h, playbook, confirmação Ads).
 - **Datadog / conectividade**: erros, silêncio, falha de API.
 - **Outros ramos** (quando o cron está ligado): leilão/FIPE, licitações, filamentos/Masterprint, CNPJ/CNAE, importação (formato texto de landed/porto — vários desses estão desligados no cron).
 

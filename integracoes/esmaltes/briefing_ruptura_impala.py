@@ -253,11 +253,19 @@ def previa_ml(
                     }
                 )
     anuncios_ativos = _i(resumo.get("anuncios_ativos"))
+    try:
+        from integracoes.ml.resumo_conta import listagem_falhou_resumo
+
+        listagem_falhou, motivo_listagem = listagem_falhou_resumo(resumo)
+    except Exception:
+        listagem_falhou, motivo_listagem = False, ""
     return {
-        "anuncios_ativos_foco": anuncios_ativos,
-        "anuncios_pausados_foco": _i(resumo.get("anuncios_pausados")),
-        "legado_ignorado": _i(resumo.get("anuncios_ignorados_fora_foco")),
-        "foco_vazio": anuncios_ativos <= 0,
+        "anuncios_ativos_foco": None if listagem_falhou else anuncios_ativos,
+        "anuncios_pausados_foco": None if listagem_falhou else _i(resumo.get("anuncios_pausados")),
+        "legado_ignorado": None if listagem_falhou else _i(resumo.get("anuncios_ignorados_fora_foco")),
+        "listagem_ok": not listagem_falhou,
+        "listagem_motivo": motivo_listagem,
+        "foco_vazio": (not listagem_falhou) and anuncios_ativos <= 0,
         "reputacao_cor": reputacao.get("cor") or "Sem cor ainda",
         "avaliacoes": _i(sinais.get("avaliacoes"), _i(reputacao.get("avaliacoes"))),
         "nota": _f(sinais.get("nota"), _f(reputacao.get("nota"))),
@@ -553,8 +561,14 @@ def formatar_secao_briefing(briefing: dict[str, Any] | None) -> list[str]:
     linhas = [
         "",
         f"*Prévia ML Impala* · saúde `{data.get('saude_score')}/100`",
-        f"• Anúncios foco: `{previa.get('anuncios_ativos_foco')}` "
-        f"(pausados `{previa.get('anuncios_pausados_foco')}` · legado ignorado `{previa.get('legado_ignorado')}`)",
+        (
+            f"• Anúncios foco: *n/d* _(listagem falhou: {previa.get('listagem_motivo') or 'falha_listagem'})_"
+            if previa.get("listagem_ok") is False
+            else (
+                f"• Anúncios foco: `{previa.get('anuncios_ativos_foco')}` "
+                f"(pausados `{previa.get('anuncios_pausados_foco')}` · legado ignorado `{previa.get('legado_ignorado')}`)"
+            )
+        ),
         f"• Reputação: `{previa.get('reputacao_cor')}` · reviews `{previa.get('avaliacoes')}` "
         f"nota `{previa.get('nota')}` · vendas `{previa.get('vendas_completadas')}`",
         f"• Margem 24h: `{previa.get('itens_margem_24h')}` item(ns) · "

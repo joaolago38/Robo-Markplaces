@@ -78,6 +78,12 @@ def _montar_secao_anuncios(ml: dict[str, Any]) -> list[str]:
         conc = float(item.get("menor_concorrente") or 0)
         visitas = item.get("visitas_7d")
         diff = item.get("diff_preco_pct")
+        if conc <= 0:
+            linhas.append(
+                f"• {titulo} | seu {_fmt_brl(meu)} | concorrente n/d"
+                + (f" | visitas 7d {visitas}" if visitas is not None else "")
+            )
+            continue
         status = "✅ competitivo"
         if conc > 0 and meu > conc * 1.05:
             status = f"⚠️ +{diff or 0:.0f}% acima do menor"
@@ -93,13 +99,28 @@ def _montar_secao_anuncios(ml: dict[str, Any]) -> list[str]:
     return linhas
 
 
-def _montar_secao_propostas(analises_ml: list[dict[str, Any]]) -> list[str]:
+def _listagem_falhou(ml: dict[str, Any]) -> bool:
+    cat = ml.get("catalogo") if isinstance(ml.get("catalogo"), dict) else {}
+    return str(cat.get("situacao") or "") == "falha_listagem"
+
+
+def _montar_secao_propostas(
+    analises_ml: list[dict[str, Any]],
+    *,
+    listagem_falhou: bool = False,
+) -> list[str]:
     linhas = ["", "💰 *Propostas de preço (lucro viável)*", ""]
+    if listagem_falhou:
+        linhas.append(
+            "_Listagem ML falhou — propostas de preço omitidas até haver catálogo real._"
+        )
+        return linhas
     candidatas = [
         a
         for a in analises_ml
         if abs(float(a.get("delta") or 0)) >= 0.5
         and (a.get("lucro_operacao") or {}).get("lucro_ok", True)
+        and float(a.get("preco_concorrente") or 0) > 0
     ]
     candidatas.sort(
         key=lambda x: (
@@ -141,8 +162,10 @@ def _montar_secao_concorrentes_termo(conc: dict[str, Any]) -> list[str]:
             td = r.get("tendencia_demanda") if isinstance(r.get("tendencia_demanda"), dict) else {}
             if td.get("tendencia") in {"alta", "queda", "estavel"}:
                 tend = f" | demanda {td.get('tendencia')}"
+            menor = float(r.get("menor_preco") or 0)
+            menor_txt = _fmt_brl(menor) if menor > 0 else "n/d"
             linhas.append(
-                f"• {r.get('nome', '?')}: menor {_fmt_brl(r.get('menor_preco'))} "
+                f"• {r.get('nome', '?')}: menor {menor_txt} "
                 f"(seu {_fmt_brl(r.get('meu_preco'))}){tend}"
             )
             padroes = r.get("padroes_reclamacao") or []
@@ -264,12 +287,16 @@ def _montar_relatorio(
 ) -> str:
     analises = precos.get("analises") or []
     analises_ml = [a for a in analises if str(a.get("canal", "")).lower() == "mercadolivre"]
-    propostas = [
-        a
-        for a in analises_ml
-        if abs(float(a.get("delta") or 0)) >= 0.5
-        and (a.get("lucro_operacao") or {}).get("lucro_ok", True)
-    ]
+    falhou = _listagem_falhou(ml)
+    propostas = []
+    if not falhou:
+        propostas = [
+            a
+            for a in analises_ml
+            if abs(float(a.get("delta") or 0)) >= 0.5
+            and (a.get("lucro_operacao") or {}).get("lucro_ok", True)
+            and float(a.get("preco_concorrente") or 0) > 0
+        ]
 
     agora = datetime.now(timezone(timedelta(hours=-3)))
     from core.telegram_explicacao import cabecalho_agente
@@ -280,9 +307,20 @@ def _montar_relatorio(
         "",
         "_Lucro = preço − taxa ML − custo | respeita margem mínima por fase_",
     ]
+    if falhou:
+        cat = ml.get("catalogo") if isinstance(ml.get("catalogo"), dict) else {}
+        detalhe = str(cat.get("detalhe") or cat.get("motivo") or "falha_listagem")
+        linhas.extend(
+            [
+                "",
+                f"❌ *Listagem ML falhou* (`{detalhe}`)",
+                "*Ação:* liberar permissão de listagem do app. "
+                "Não aplicar proposta de preço neste card.",
+            ]
+        )
     linhas.extend(_montar_secao_conta(ml))
     linhas.extend(_montar_secao_anuncios(ml))
-    linhas.extend(_montar_secao_propostas(analises_ml))
+    linhas.extend(_montar_secao_propostas(analises_ml, listagem_falhou=falhou))
     linhas.extend(_montar_secao_concorrentes_termo(conc))
     linhas.extend(_montar_secao_anita(anita))
     if mercado:

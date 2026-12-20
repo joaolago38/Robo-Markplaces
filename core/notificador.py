@@ -96,8 +96,10 @@ def _deve_suprimir(chave: str, cooldown_segundos: int) -> bool:
         estado = _carregar_cooldown()
         if chave not in estado:
             return False
-        ultimo = float(estado[chave])
-        return (time.time() - ultimo) < cooldown_segundos
+        ultimo = estado[chave]
+        if not isinstance(ultimo, (int, float)):
+            return False
+        return (time.time() - float(ultimo)) < cooldown_segundos
     except Exception:
         return False
 
@@ -286,7 +288,11 @@ def alertar_gestor(
     chat_id: str | None = None,
     _ignorar_cooldown: bool = False,
 ) -> bool:
-    from core.telegram_explicacao import inserir_explicacao
+    from core.telegram_explicacao import (
+        agente_id_da_chave,
+        inserir_explicacao,
+        marcar_explicacao_enviada,
+    )
 
     msg = inserir_explicacao(msg, agente_id=agente_id, chave=chave)
     cooldown = ALERTA_COOLDOWN_SEG if cooldown_segundos is None else cooldown_segundos
@@ -301,6 +307,8 @@ def alertar_gestor(
     )
     if ok and not _ignorar_cooldown:
         _marcar_enviado(chave_final)
+    if ok:
+        marcar_explicacao_enviada(agente_id or agente_id_da_chave(chave))
     return ok
 
 

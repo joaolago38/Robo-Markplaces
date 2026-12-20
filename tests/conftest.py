@@ -71,6 +71,14 @@ def _reset_telegram_gate():
 
 
 @pytest.fixture(autouse=True)
+def _telegram_explicacao_dia_isolada(tmp_path, monkeypatch):
+    """Explicação 1×/dia não pode vazar pelo cooldown real entre testes."""
+    from core import telegram_explicacao as te
+
+    monkeypatch.setattr(te, "_DIA_PATH", tmp_path / "alertas_cooldown.json")
+
+
+@pytest.fixture(autouse=True)
 def _magalu_isolamento_credenciais(tmp_path_factory, monkeypatch):
     """Impede JWT/refresh/tenant do .env e cooldown em disco de vazar entre testes (xdist)."""
     import core.config as cfg

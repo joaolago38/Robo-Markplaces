@@ -194,6 +194,25 @@ class TestClaudeOrcamento(unittest.TestCase):
             )
         alertar.assert_not_called()
 
+    def test_talvez_alertar_origem_desconhecida(self):
+        cfg = Mock()
+        cfg.CLAUDE_ORCAMENTO_ALERTA = True
+        cfg.CLAUDE_ORCAMENTO_ALERTA_TODAS = False
+        with patch.object(o, "_cfg", return_value=cfg), patch(
+            "core.notificador.alertar_gestor"
+        ) as alertar, patch.object(o, "montar_mensagem_telegram", return_value="x"):
+            o._talvez_alertar(
+                {
+                    "ok": True,
+                    "origem": "desconhecido",
+                    "resultado": "ok",
+                    "resumo": {"bloqueado": False},
+                    "limiares": [],
+                }
+            )
+        alertar.assert_called_once()
+        self.assertEqual(alertar.call_args.kwargs["chave"], "claude_orcamento:origem_desconhecida")
+
     def test_estimar_haiku(self):
         with patch.object(o, "_cfg") as cfg:
             cfg.return_value.CLAUDE_PRECO_HAIKU_IN = 1.0

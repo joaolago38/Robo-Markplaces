@@ -29,6 +29,21 @@ class TestAlgoritmoEventos(unittest.TestCase):
         self.assertIn("congelar_repricing", tipos)
         self.assertIn("revisar_listing", tipos)
 
+    def test_atencao_sem_pergunta_nao_prioriza_chat(self):
+        avaliacoes = {
+            "mercadolivre": {
+                "status": "atencao",
+                "score": 70,
+                "metrics": {"pendencias": 0, "claims_rate": 0.0, "configurado": True, "catalogo_ok": False},
+                "variacoes_relevantes": [{"metrica": "score", "variacao_pct": -30}],
+                "acoes_recomendadas": [],
+            }
+        }
+        with patch.object(ev, "ALGORITMO_EVENTOS_ATIVO", True):
+            novos = ev.emitir_de_avaliacao(avaliacoes)
+        tipos = {e["tipo"] for e in novos}
+        self.assertNotIn("priorizar_chat", tipos)
+
     def test_inativo_nao_emite_eventos(self):
         avaliacoes = {
             "shopee": {

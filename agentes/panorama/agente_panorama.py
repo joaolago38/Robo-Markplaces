@@ -143,21 +143,31 @@ def _coletar_magalu() -> dict[str, Any]:
         bloco["erro_saude"] = str(exc)
 
     try:
-        perguntas = magalu_client.listar_perguntas_nao_respondidas()
+        perguntas, perguntas_ok = magalu_client._listar_perguntas_nao_respondidas_detalhado()
         bloco["perguntas"] = perguntas
-        bloco["perguntas_pendentes"] = len(perguntas)
+        bloco["perguntas_ok"] = bool(perguntas_ok)
+        bloco["perguntas_pendentes"] = len(perguntas) if perguntas_ok else None
+        if not perguntas_ok:
+            bloco["erro_perguntas"] = "magalu_perguntas_indisponivel"
     except Exception as exc:
         logger.error("panorama magalu perguntas: %s", exc)
-        bloco["perguntas_pendentes"] = 0
+        bloco["perguntas_ok"] = False
+        bloco["perguntas_pendentes"] = None
+        bloco["erro_perguntas"] = str(exc)
 
     try:
-        pedidos = magalu_client.listar_pedidos(dias=7)
-        bloco["pedidos"] = pedidos
-        bloco["pedidos_total"] = len(pedidos)
+        pedidos, pedidos_ok = magalu_client.listar_pedidos_detalhado(dias=7)
+        bloco["pedidos"] = pedidos if pedidos_ok else []
+        bloco["pedidos_ok"] = bool(pedidos_ok)
+        bloco["pedidos_total"] = len(pedidos) if pedidos_ok else None
+        if not pedidos_ok:
+            bloco["erro_pedidos"] = "magalu_pedidos_indisponivel"
     except Exception as exc:
         logger.error("panorama magalu pedidos: %s", exc)
         bloco["pedidos"] = []
-        bloco["pedidos_total"] = 0
+        bloco["pedidos_ok"] = False
+        bloco["pedidos_total"] = None
+        bloco["erro_pedidos"] = str(exc)
 
     return bloco
 
@@ -168,21 +178,35 @@ def _coletar_bling() -> dict[str, Any]:
 
     bloco: dict[str, Any] = {"configurado": True}
     try:
-        produtos = bling_client.listar_produtos()
-        bloco["total_produtos"] = len(produtos)
+        produtos, produtos_ok = bling_client.listar_produtos_detalhado()
+        bloco["produtos_ok"] = bool(produtos_ok)
+        if produtos_ok:
+            bloco["total_produtos"] = len(produtos)
+        else:
+            bloco["total_produtos"] = None
+            bloco["erro_produtos"] = "bling_indisponivel"
     except Exception as exc:
         logger.error("panorama bling produtos: %s", exc)
-        bloco["total_produtos"] = 0
-        bloco["erro_produtos"] = str(exc)
+        bloco["produtos_ok"] = False
+        bloco["total_produtos"] = None
+        bloco["erro_produtos"] = str(exc) or "bling_indisponivel"
 
-    try:
-        criticos = bling_client.estoques_criticos()
-        bloco["estoque_critico"] = criticos
-        bloco["estoque_critico_total"] = len(criticos)
-    except Exception as exc:
-        logger.error("panorama bling estoque: %s", exc)
+    if bloco.get("produtos_ok"):
+        try:
+            criticos = bling_client.estoques_criticos()
+            bloco["estoque_critico"] = criticos
+            bloco["estoque_critico_total"] = len(criticos)
+            bloco["estoque_ok"] = True
+        except Exception as exc:
+            logger.error("panorama bling estoque: %s", exc)
+            bloco["estoque_critico"] = []
+            bloco["estoque_critico_total"] = None
+            bloco["estoque_ok"] = False
+            bloco["erro_estoque"] = str(exc)
+    else:
         bloco["estoque_critico"] = []
-        bloco["estoque_critico_total"] = 0
+        bloco["estoque_critico_total"] = None
+        bloco["estoque_ok"] = False
 
     return bloco
 
@@ -281,6 +305,13 @@ def _montar_alertas(
     if ml.get("configurado"):
         monitor = ml.get("monitor") or {}
         conta = monitor.get("conta") or {}
+        catalogo = monitor.get("catalogo") if isinstance(monitor.get("catalogo"), dict) else {}
+        if str(catalogo.get("situacao") or "") == "falha_listagem":
+            motivo = str(catalogo.get("detalhe") or catalogo.get("motivo") or "falha_listagem")
+            alertas.append(
+                f"ML: listagem falhou ({motivo}) — token autentica; "
+                "não tratar 0 anúncio como loja vazia"
+            )
         if _safe_int(conta.get("perguntas_pendentes")) > 0:
             alertas.append(f"ML: {conta['perguntas_pendentes']} pergunta(s) sem resposta")
         ads = monitor.get("ads") or {}
@@ -288,11 +319,22 @@ def _montar_alertas(
         if acima:
             alertas.append(f"ML Ads: {len(acima)} campanha(s) com ACOS alto")
 
-    if magalu.get("configurado") and _safe_int(magalu.get("perguntas_pendentes")) > 0:
-        alertas.append(f"Magalu: {magalu['perguntas_pendentes']} pergunta(s) pendentes")
+    if magalu.get("configurado"):
+        if magalu.get("perguntas_ok") is False:
+            alertas.append("Magalu: perguntas indisponíveis nesta coleta")
+        elif _safe_int(magalu.get("perguntas_pendentes")) > 0:
+            alertas.append(f"Magalu: {magalu['perguntas_pendentes']} pergunta(s) pendentes")
+        if magalu.get("pedidos_ok") is False:
+            alertas.append("Magalu: pedidos indisponíveis nesta coleta")
 
-    if bling.get("configurado") and _safe_int(bling.get("estoque_critico_total")) > 0:
-        alertas.append(f"Bling: {bling['estoque_critico_total']} produto(s) com estoque crítico")
+    if bling.get("configurado"):
+        if bling.get("produtos_ok") is False or bling.get("erro_produtos"):
+            motivo = str(bling.get("erro_produtos") or "bling_indisponivel")
+            alertas.append(f"Bling: coleta indisponível ({motivo}) — não é catálogo com 0 produto")
+        elif bling.get("estoque_ok") is False:
+            alertas.append("Bling: estoque crítico indisponível nesta coleta")
+        elif _safe_int(bling.get("estoque_critico_total")) > 0:
+            alertas.append(f"Bling: {bling['estoque_critico_total']} produto(s) com estoque crítico")
 
     if nfe.get("pendencias"):
         alertas.append(f"NF-e: {len(nfe['pendencias'])} pedido(s) com pendência fiscal")
@@ -359,26 +401,46 @@ def _resumo_por_regras(
     if ml.get("configurado"):
         monitor = ml.get("monitor") or {}
         conta = monitor.get("conta") or {}
-        linhas.append(
-            f"- ML: {conta.get('perguntas_pendentes', 0)} pergunta(s); "
-            f"urgentes concorrência: {len(ml.get('urgentes', []))}"
-        )
+        catalogo = monitor.get("catalogo") if isinstance(monitor.get("catalogo"), dict) else {}
+        perguntas = conta.get("perguntas_pendentes", 0)
+        if str(catalogo.get("situacao") or "") == "falha_listagem":
+            motivo = str(catalogo.get("detalhe") or catalogo.get("motivo") or "falha_listagem")
+            linhas.append(
+                f"- ML: autenticado; listagem falhou ({motivo}). "
+                f"{perguntas} pergunta(s). Anúncios/concorrência: n/d"
+            )
+        else:
+            linhas.append(
+                f"- ML: {perguntas} pergunta(s); "
+                f"urgentes concorrência: {len(ml.get('urgentes', []))}"
+            )
     else:
         linhas.append("- ML: não configurado")
 
     if magalu.get("configurado"):
-        linhas.append(
-            f"- Magalu: {magalu.get('perguntas_pendentes', 0)} pergunta(s), "
-            f"{magalu.get('pedidos_total', 0)} pedido(s)/7d"
+        perg = (
+            "n/d"
+            if magalu.get("perguntas_ok") is False
+            else magalu.get("perguntas_pendentes", 0)
         )
+        ped = "n/d" if magalu.get("pedidos_ok") is False else magalu.get("pedidos_total", 0)
+        linhas.append(f"- Magalu: {perg} pergunta(s), {ped} pedido(s)/7d")
     else:
         linhas.append("- Magalu: não configurado")
 
     if bling.get("configurado"):
-        linhas.append(
-            f"- Bling: {bling.get('total_produtos', 0)} produto(s), "
-            f"{bling.get('estoque_critico_total', 0)} crítico(s)"
-        )
+        if bling.get("produtos_ok") is False or bling.get("erro_produtos"):
+            motivo = str(bling.get("erro_produtos") or "bling_indisponivel")
+            linhas.append(f"- Bling: indisponível ({motivo}) — coleta falhou, não é 0 produto")
+        else:
+            crit = (
+                "n/d"
+                if bling.get("estoque_ok") is False
+                else bling.get("estoque_critico_total", 0)
+            )
+            linhas.append(
+                f"- Bling: {bling.get('total_produtos', 0)} produto(s), {crit} crítico(s)"
+            )
     else:
         linhas.append("- Bling: não configurado")
 
@@ -444,9 +506,13 @@ def _sintetizar_claude(contexto: str, fallback: str) -> str:
 
 def _coletar_decisoes_texto(ml: dict, alertas: list[str]) -> list[str]:
     decisoes: list[str] = []
-    for item in ml.get("urgentes") or []:
-        titulo = str(item.get("titulo", item.get("item_id", "?")))[:40]
-        decisoes.append(f"{item.get('decisao')} — {titulo}")
+    monitor = ml.get("monitor") if isinstance(ml.get("monitor"), dict) else {}
+    catalogo = monitor.get("catalogo") if isinstance(monitor.get("catalogo"), dict) else {}
+    listagem_falhou = str(catalogo.get("situacao") or "") == "falha_listagem"
+    if not listagem_falhou:
+        for item in ml.get("urgentes") or []:
+            titulo = str(item.get("titulo", item.get("item_id", "?")))[:40]
+            decisoes.append(f"{item.get('decisao')} — {titulo}")
 
     if ml.get("configurado"):
         for rec in (ml.get("recomendacoes") or [])[:5]:

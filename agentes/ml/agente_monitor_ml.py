@@ -461,10 +461,24 @@ def _montar_resumo(
     recomendacoes: list[str],
     catalogo: dict | None = None,
 ) -> str:
-    linhas = [
-        "📊 *Conta*",
-        f"• Perguntas pendentes: {conta.get('perguntas_pendentes', '?')}",
-    ]
+    cat = catalogo if isinstance(catalogo, dict) else {}
+    linhas = []
+    if str(cat.get("situacao") or "") == "falha_listagem":
+        detalhe = str(cat.get("detalhe") or cat.get("motivo") or "falha_listagem")
+        linhas.extend(
+            [
+                f"❌ *Listagem ML falhou* (`{detalhe}`)",
+                "Token autentica; anúncios não foram listados. "
+                "Não tratar como loja vazia nem ajustar preço.",
+                "",
+            ]
+        )
+    linhas.extend(
+        [
+            "📊 *Conta*",
+            f"• Perguntas pendentes: {conta.get('perguntas_pendentes', '?')}",
+        ]
+    )
     saude = conta.get("saude") or {}
     if saude:
         linhas.append(

@@ -58,7 +58,7 @@ def emitir_de_avaliacao(avaliacoes: dict[str, Any]) -> list[dict[str, Any]]:
         claims = float(metrics.get("claims_rate") or 0)
         variacoes = av.get("variacoes_relevantes") or []
 
-        if pendencias >= 5 or status in ("atencao", "critico"):
+        if pendencias >= 5 or (pendencias > 0 and status in ("atencao", "critico")):
             novos.append(
                 {
                     "tipo": "priorizar_chat",

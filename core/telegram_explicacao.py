@@ -8,6 +8,14 @@ Horários em Brasília (BRT = UTC−3), conforme crons dos workflows + orquestra
 from __future__ import annotations
 
 import re
+from typing import Any
+
+from core.atomic_io import ler_e_atualizar_json, ler_json
+from core.config import ROOT
+from core.horario import agora_brasil
+
+_DIA_PATH = ROOT / "logs" / "alertas_cooldown.json"
+_DIA_KEY = "__explicacao_dia__"
 
 # Descrições para o bloco "_O que este agente faz:_" (Markdown itálico no Telegram).
 EXPLICACOES_AGENTES: dict[str, str] = {
@@ -360,7 +368,7 @@ EXPLICACOES_AGENTES: dict[str, str] = {
 # relatorio_estrategia_ml, ads_gatilho, resumo_conta_ml.
 HORARIOS_AGENTES: dict[str, str] = {
     "vigia_datadog": "A cada 30 min (workflow próprio; fora do orquestrador)",
-    "consumo_claude": "A cada 6h (Actions) + alerta a cada uso Claude",
+    "consumo_claude": "A cada 6h (Actions); Telegram só em limiar, hard-stop ou origem desconhecida",
     "monitor_margem_vendas": "3x/dia às 08:05, 14:05 e 21:05 BRT (Actions) e a cada 30 min (orquestrador)",
     "inteligencia_precos": "A cada 30 min (orquestrador)",
     "leilao": "A cada hora (Actions); fora do orquestrador 30 min",
@@ -583,6 +591,56 @@ _MARCADOR = "_O que este agente faz:_"
 _MARCADOR_HORARIO = "_Quando roda:_"
 
 
+def _dia_brt() -> str:
+    return agora_brasil().strftime("%Y-%m-%d")
+
+
+def _agentes_explicados_hoje(estado: Any) -> list[str]:
+    if not isinstance(estado, dict):
+        return []
+    bloco = estado.get(_DIA_KEY)
+    if not isinstance(bloco, dict):
+        return []
+    if str(bloco.get("dia") or "") != _dia_brt():
+        return []
+    agentes = bloco.get("agentes") or []
+    return [str(a) for a in agentes if a]
+
+
+def explicacao_ja_enviada_hoje(agente_id: str | None) -> bool:
+    aid = str(agente_id or "").strip()
+    if not aid:
+        return False
+    try:
+        estado = ler_json(_DIA_PATH, default={})
+        return aid in _agentes_explicados_hoje(estado)
+    except Exception:
+        return False
+
+
+def marcar_explicacao_enviada(agente_id: str | None) -> None:
+    aid = str(agente_id or "").strip()
+    if not aid:
+        return
+    try:
+        def _upd(estado: Any) -> dict:
+            if not isinstance(estado, dict):
+                estado = {}
+            dia = _dia_brt()
+            bloco = estado.get(_DIA_KEY)
+            agentes: list[str] = []
+            if isinstance(bloco, dict) and str(bloco.get("dia") or "") == dia:
+                agentes = [str(a) for a in (bloco.get("agentes") or []) if a]
+            if aid not in agentes:
+                agentes.append(aid)
+            estado[_DIA_KEY] = {"dia": dia, "agentes": agentes}
+            return estado
+
+        ler_e_atualizar_json(_DIA_PATH, _upd, default={})
+    except Exception:
+        pass
+
+
 def corpo_sem_cabecalho(mensagem: str) -> str:
     """
     Remove título + blocos 'O que este agente faz' / 'Quando roda'.
@@ -622,7 +680,22 @@ def corpo_sem_cabecalho(mensagem: str) -> str:
                 i += 1
             continue
         break
-    corpo = "\n".join(lines[i:]).strip()
+    corpo_linhas = lines[i:]
+    # Explicação do dia pode ir no rodapé (dado/ação primeiro).
+    while corpo_linhas:
+        s = corpo_linhas[-1].strip()
+        if not s:
+            corpo_linhas.pop()
+            continue
+        break
+    corte = None
+    for idx, linha in enumerate(corpo_linhas):
+        if linha.strip().startswith(_MARCADOR) or linha.strip().startswith(_MARCADOR_HORARIO):
+            corte = idx
+            break
+    if corte is not None:
+        corpo_linhas = corpo_linhas[:corte]
+    corpo = "\n".join(corpo_linhas).strip()
     return corpo if corpo else msg
 
 
@@ -790,8 +863,8 @@ def agente_id_da_chave(chave: str | None) -> str | None:
 
 def inserir_explicacao(mensagem: str, agente_id: str | None = None, *, chave: str | None = None) -> str:
     """
-    Insere bloco 'O que este agente faz' (+ horário) após a 1ª linha (título).
-    Sem efeito se TELEGRAM_EXPLICACAO_AGENTES estiver desligado.
+    Acrescenta 'O que este agente faz' (+ horário) no rodapé, só no 1º envio do dia.
+    Dado e ação ficam no topo. Sem efeito se TELEGRAM_EXPLICACAO_AGENTES estiver desligado.
     Não duplica se o marcador já existir.
     """
     if not explicacao_ativa():
@@ -803,20 +876,17 @@ def inserir_explicacao(mensagem: str, agente_id: str | None = None, *, chave: st
     texto = explicacao_de(aid)
     if not texto:
         return mensagem
+    if explicacao_ja_enviada_hoje(aid):
+        return mensagem
 
-    partes = msg.split("\n", 1)
-    titulo = partes[0]
-    resto = partes[1] if len(partes) > 1 else ""
-    # Itálico Markdown: o corpo precisa escapar _, * etc. (ex.: item_id)
-    bloco = f"{titulo}\n\n{_MARCADOR}\n_{_escapar_markdown_legado(texto)}_"
+    bloco = f"{_MARCADOR}\n_{_escapar_markdown_legado(texto)}_"
     horario = horario_de(aid)
     if horario and _MARCADOR_HORARIO not in msg:
         bloco = f"{bloco}\n\n{_MARCADOR_HORARIO}\n_{_escapar_markdown_legado(horario)}_"
-    if resto.strip():
-        return f"{bloco}\n\n{resto.lstrip()}"
-    return bloco
+    return f"{msg}\n\n{bloco}"
 
 
 def cabecalho_agente(agente_id: str, titulo: str) -> str:
-    """Título (+ explicação se TELEGRAM_EXPLICACAO_AGENTES=1)."""
-    return inserir_explicacao(titulo.strip(), agente_id)
+    """Só o título. A explicação entra no rodapé no 1º envio do dia (alertar_gestor)."""
+    del agente_id
+    return titulo.strip()

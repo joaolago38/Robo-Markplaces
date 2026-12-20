@@ -31,6 +31,17 @@ class TestTelegramExplicacao(unittest.TestCase):
         self.assertIn("3x/dia", out)
         self.assertIn("Data: 2026-07-12", out)
         self.assertTrue(out.startswith("🔍 *Busca kit"))
+        self.assertLess(out.index("Data: 2026-07-12"), out.index("O que este agente faz"))
+
+    @patch.object(te, "explicacao_ativa", return_value=True)
+    def test_explicacao_so_primeiro_envio_do_dia(self, _ativa):
+        msg = "🔍 *Busca kit*\nAção: olhar cores"
+        primeiro = te.inserir_explicacao(msg, "monitor_busca_kit_esmaltes")
+        self.assertIn("O que este agente faz", primeiro)
+        te.marcar_explicacao_enviada("monitor_busca_kit_esmaltes")
+        segundo = te.inserir_explicacao(msg, "monitor_busca_kit_esmaltes")
+        self.assertEqual(segundo, msg)
+        self.assertNotIn("O que este agente faz", segundo)
 
     @patch.object(te, "explicacao_ativa", return_value=True)
     def test_nao_duplica(self, _ativa):
@@ -42,8 +53,7 @@ class TestTelegramExplicacao(unittest.TestCase):
 
     @patch.object(te, "explicacao_ativa", return_value=True)
     def test_corpo_sem_cabecalho_remove_explicacao(self, _ativa):
-        full = te.cabecalho_agente("leilao", "🏛️ *Leilão*")
-        full = f"{full}\n\n*Corpo útil*\nItem A"
+        full = te.inserir_explicacao("🏛️ *Leilão*\n\n*Corpo útil*\nItem A", "leilao")
         corpo = te.corpo_sem_cabecalho(full)
         self.assertIn("Corpo útil", corpo)
         self.assertIn("Item A", corpo)
@@ -120,6 +130,7 @@ class TestTelegramExplicacao(unittest.TestCase):
         self.assertIn("O que este agente faz", enviado)
         self.assertIn("Quando roda", enviado)
         self.assertIn("frequência", enviado.lower())
+        self.assertLess(enviado.index("Busca kit"), enviado.index("O que este agente faz"))
 
 
 if __name__ == "__main__":

@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Any
 
-from core.atomic_io import escrever_json_atomico
+from core.atomic_io import escrever_json_atomico, ler_json
 from core.config import (
     PONTO_RUPTURA_ALERTA,
     PONTO_RUPTURA_ATIVO,
@@ -33,8 +34,57 @@ from integracoes.esmaltes.ponto_ruptura_outra_marca import avaliar_ruptura_outra
 logger = logging.getLogger("agente_ponto_ruptura_outra_marca")
 
 SNAPSHOT_PATH = ROOT / "logs" / "ponto_ruptura_outra_marca_ultima.json"
+SNAPSHOT_SEGUNDO_CNPJ = ROOT / "logs" / "ponto_ruptura_segundo_cnpj_ultima.json"
 HEARTBEAT_PATH = SNAPSHOT_PATH
 CNPJ_TAG = "cnpj:52668583000127"
+
+
+def telegram_consolidado() -> bool:
+    return os.getenv("PONTO_RUPTURA_TELEGRAM_CONSOLIDADO", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _sem_briefing(texto: str) -> str:
+    if "*Prévia ML Impala*" in texto:
+        return texto.split("*Prévia ML Impala*", 1)[0].rstrip()
+    return texto
+
+
+def montar_mensagem_consolidada(
+    segundo: dict[str, Any] | None,
+    outra: dict[str, Any] | None,
+    *,
+    modo_segundo: str,
+    modo_outra: str,
+) -> str:
+    from core.telegram_explicacao import cabecalho_agente, corpo_sem_cabecalho
+    from agentes.empresa.agente_ponto_ruptura_segundo_cnpj import montar_mensagem as msg_segundo
+    from integracoes.esmaltes.briefing_ruptura_impala import formatar_secao_briefing
+
+    segundo = segundo if isinstance(segundo, dict) else {}
+    outra = outra if isinstance(outra, dict) else {}
+    linhas = [
+        cabecalho_agente("ponto_ruptura_segundo_cnpj", "*Ponto de ruptura — Impala*"),
+        "",
+        f"_2º CNPJ: {modo_segundo} · outra marca: {modo_outra}_",
+    ]
+    if segundo.get("ok") is False:
+        linhas.extend(["", f"*2º CNPJ:* falha `{segundo.get('erro') or segundo.get('motivo') or 'coleta'}`"])
+    elif segundo:
+        corpo = _sem_briefing(corpo_sem_cabecalho(msg_segundo(segundo, modo=modo_segundo)))
+        linhas.extend(["", "*Segundo CNPJ / CNAE*", corpo])
+    if outra.get("ok") is False:
+        linhas.extend(["", f"*Outra marca:* falha `{outra.get('erro') or outra.get('motivo') or 'coleta'}`"])
+    elif outra:
+        corpo = _sem_briefing(corpo_sem_cabecalho(montar_mensagem(outra, modo=modo_outra)))
+        linhas.extend(["", "*Outra marca de esmalte*", corpo])
+    briefing = outra.get("briefing") or segundo.get("briefing")
+    linhas.extend(formatar_secao_briefing(briefing if isinstance(briefing, dict) else None))
+    return "\n".join(linhas).strip()
 
 
 def _ok_txt(ok: bool) -> str:
@@ -201,9 +251,46 @@ def executar(*, enviar_alerta: bool = True, forcar: bool = False) -> dict[str, A
         msg = montar_mensagem(resultado, modo=modo)
         resultado["mensagem"] = msg
         resultado["modo_alerta"] = modo
+        resultado["deve_alerta"] = bool(deve)
 
         enviado = False
-        if enviar_alerta and PONTO_RUPTURA_ALERTA and deve:
+        if telegram_consolidado() and enviar_alerta and PONTO_RUPTURA_ALERTA:
+            segundo = ler_json(SNAPSHOT_SEGUNDO_CNPJ, default={})
+            if not isinstance(segundo, dict):
+                segundo = {}
+            modo_seg = str(segundo.get("modo_alerta") or "ainda_nao")
+            deve_seg = bool(segundo.get("deve_alerta"))
+            if forcar:
+                deve_seg = True
+            if deve or deve_seg:
+                msg = montar_mensagem_consolidada(
+                    segundo,
+                    resultado,
+                    modo_segundo=modo_seg,
+                    modo_outra=modo,
+                )
+                resultado["mensagem"] = msg
+                if not gestor_telegram_configurado():
+                    logger.warning("Telegram gestor não configurado — ruptura consolidada sem envio")
+                else:
+                    cool = min(
+                        cooldown if deve else PONTO_RUPTURA_COOLDOWN_CNAE_SEG,
+                        PONTO_RUPTURA_COOLDOWN_CNAE_SEG,
+                    )
+                    enviado = bool(
+                        alertar_gestor(
+                            msg,
+                            chave="ponto_ruptura:consolidado" if not forcar else "ponto_ruptura:consolidado:forcar",
+                            cooldown_segundos=0 if forcar else cool,
+                            agente_id="ponto_ruptura_segundo_cnpj",
+                            _ignorar_cooldown=forcar,
+                        )
+                    )
+                    if enviado:
+                        incrementar("ponto_ruptura.telegram_ok", tags=["modo:consolidado"])
+                    else:
+                        incrementar("ponto_ruptura.telegram_skip", tags=["modo:consolidado"])
+        elif enviar_alerta and PONTO_RUPTURA_ALERTA and deve:
             if not gestor_telegram_configurado():
                 logger.warning("Telegram gestor não configurado — ruptura outra marca sem envio")
             else:
